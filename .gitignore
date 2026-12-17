@@ -1,0 +1,5 @@
+installer/build/
+installer/stage/
+installer/out/
+__pycache__/
+dist/
