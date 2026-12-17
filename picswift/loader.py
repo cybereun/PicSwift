@@ -2,12 +2,30 @@
 from __future__ import annotations
 
 import os
+import threading
 from collections import OrderedDict
 
-from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal
+from PySide6.QtCore import QObject, QRunnable, Qt, QThreadPool, Signal
 from PySide6.QtGui import QImage, QImageReader
 
 CACHE_BYTES = 600 * 1024 * 1024
+_heif_ready = False
+_heif_lock = threading.Lock()  # 여러 워커 스레드가 동시에 등록하지 않도록
+
+
+def open_with_pillow(path: str):
+    """Pillow로 열기. HEIC/HEIF 플러그인은 처음 필요할 때 한 번만 등록(시작 속도 유지)."""
+    global _heif_ready
+    from PIL import Image
+    with _heif_lock:
+        if not _heif_ready:
+            try:
+                from pillow_heif import register_heif_opener
+                register_heif_opener()
+            except Exception:  # noqa: BLE001 - 미설치여도 다른 형식은 정상 동작
+                pass
+            _heif_ready = True
+    return Image.open(path)
 
 
 def decode(path: str) -> tuple[QImage, str]:
@@ -23,14 +41,37 @@ def decode(path: str) -> tuple[QImage, str]:
         return img, ""
     qt_err = reader.errorString()
     try:
-        from PIL import Image, ImageOps
+        from PIL import ImageOps
         from .edits import pil_to_qimage
-        with Image.open(path) as im:
+        with open_with_pillow(path) as im:
             im = ImageOps.exif_transpose(im)
             im.load()
             return pil_to_qimage(im), ""
     except Exception as e:  # noqa: BLE001 - 손상 파일 등 어떤 오류든 메시지로
         return QImage(), f"{qt_err} / {e}"
+
+
+def decode_thumbnail(path: str, size: int) -> QImage:
+    """size×size 안에 맞춘 썸네일. JPEG은 디코딩 단계에서 축소되어 매우 빠르다."""
+    reader = QImageReader(path)
+    reader.setAutoTransform(True)
+    src = reader.size()
+    if src.isValid() and not src.isEmpty():
+        if src.width() > size or src.height() > size:
+            reader.setScaledSize(src.scaled(size, size, Qt.KeepAspectRatio))
+        img = reader.read()
+        if not img.isNull():
+            return img
+    try:
+        from PIL import ImageOps
+        from .edits import pil_to_qimage
+        with open_with_pillow(path) as im:
+            im.draft("RGB", (size, size))
+            im = ImageOps.exif_transpose(im)
+            im.thumbnail((size, size))
+            return pil_to_qimage(im)
+    except Exception:  # noqa: BLE001
+        return QImage()
 
 
 class _Signals(QObject):

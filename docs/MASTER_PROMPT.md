@@ -60,3 +60,33 @@ H/V 반전, C 자르기(Enter 적용/Esc 취소), Ctrl+R 크기조정, Ctrl+B �
 # 산출물 순서
 1) 구조 생성 2) utils/edits/loader 3) canvas 4) dialogs 5) window/app 6) 테스트 실행·수정 7) bat 스크립트·README
 ```
+
+---
+
+## v1.1 업그레이드 프롬프트 (v1.0 코드베이스에 이어서 적용)
+
+```text
+PicSwift v1.0 코드에 다음 4가지를 추가해 v1.1.0을 만들어라. 기존 성능 규칙과 구조를 지켜라.
+
+1) 썸네일 필름스트립 (picswift/filmstrip.py)
+   - 창 하단 가로 한 줄 QListWidget(IconMode, 균일 크기), T 키 토글, 설정 저장, 전체화면에서 숨김
+   - 보이는 범위만 백그라운드 썸네일 생성(QImageReader.setScaledSize, Pillow 폴백), 스크롤 시 대기 작업 취소
+   - 현재 이미지 동기화(가운데 스크롤), 클릭 이동, 휠=가로 스크롤, 저장/삭제 시 갱신
+
+2) 이미 열린 창에서 열기 (picswift/single.py)
+   - QLocalServer "PicSwift-<사용자>" ; 두 번째 실행은 절대경로를 보내고 종료, --new-window 로 우회
+   - Windows: 보내는 쪽이 AllowSetForegroundWindow(ASFW_ANY), 받는 쪽은 최소화 해제 후 앞으로
+   - 설치파일 화이트리스트에 QtNetwork 추가
+
+3) 자르기 비율 고정 (canvas.py + window.py)
+   - 자유/원본/1:1/4:3/3:4/3:2/2:3/16:9/9:16, 자르기 모드에서만 툴바에 비율 상자와 적용/취소 버튼
+   - 선택 영역은 이미지 좌표로 저장, 비율 선택 시 중앙 90% 영역 자동 생성, 영역 내부 드래그=이동
+   - 비율 고정 + 경계 클램프는 순수 함수로 분리해 단위 테스트
+
+4) HEIC/HEIF/AVIF 읽기
+   - pillow-heif 의존성 추가, 폴백 디코더에서 최초 1회만 register_heif_opener()
+   - 확장자/연결 프로그램 목록 추가, 쓰기 불가 형식은 덮어쓰지 않고 다른 이름으로 저장(JPG) 유도
+   - format_for_path 는 모르는 확장자에 빈 문자열 반환(잘못된 형식으로 덮어쓰기 방지)
+
+공통: 버전 1.1.0, 헤드리스 테스트 추가(썸네일, IPC 왕복, 비율 계산, HEIC/AVIF 디코딩), README·가이드 갱신.
+```

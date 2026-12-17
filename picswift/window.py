@@ -6,18 +6,22 @@ import time
 
 from PySide6.QtCore import QByteArray, QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QGuiApplication, QImage, QImageWriter, QKeySequence, QPainter
-from PySide6.QtWidgets import (QFileDialog, QInputDialog, QLabel, QMainWindow, QMessageBox,
-                               QToolBar)
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QInputDialog, QLabel, QMainWindow,
+                               QMessageBox, QToolBar, QVBoxLayout, QWidget)
 
 from . import __version__, edits
 from .canvas import ImageCanvas
 from .edits import EditSession
+from .filmstrip import Filmstrip
 from .loader import ImageLoader
 from .utils import (READ_EXTS, WRITE_FORMATS, format_for_path, human_size, is_image,
                     list_images, natural_key, reveal_in_explorer)
 
 APP = "PicSwift"
 SLIDESHOW_MS = 3000
+# 자르기 비율: (표시 이름, 가로/세로). "원본" 은 현재 이미지 비율로 계산
+CROP_RATIOS = [("자유", None), ("원본 비율", "orig"), ("1:1", 1.0), ("4:3", 4 / 3), ("3:4", 3 / 4),
+               ("3:2", 3 / 2), ("2:3", 2 / 3), ("16:9", 16 / 9), ("9:16", 9 / 16)]
 ANIMATED_EXTS = {".gif", ".webp"}
 
 
@@ -25,14 +29,22 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.settings = QSettings(APP, APP)
-        self.files: list[str] = []
+        self._files: list[str] = []
         self.index = -1
         self.session: EditSession | None = None
         self._direction = 1
         self._load_started = 0.0
 
         self.canvas = ImageCanvas(self)
-        self.setCentralWidget(self.canvas)
+        self.filmstrip = Filmstrip(self)
+        self.filmstrip.activated.connect(self._on_strip_clicked)
+        central = QWidget(self)
+        lay = QVBoxLayout(central)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(self.canvas, 1)
+        lay.addWidget(self.filmstrip)
+        self.setCentralWidget(central)
         self.setAcceptDrops(True)
         self.loader = ImageLoader(self)
         self.loader.loaded.connect(self._on_loaded)
@@ -40,6 +52,7 @@ class MainWindow(QMainWindow):
         self.canvas.zoomChanged.connect(lambda _z: self._update_status())
         self.canvas.cropFinished.connect(lambda r: self._edit(edits.crop, r))
         self.canvas.doubleClicked.connect(self.toggle_fullscreen)
+        self.canvas.cropModeChanged.connect(self._on_crop_mode)
 
         self.slideshow = QTimer(self, interval=SLIDESHOW_MS)
         self.slideshow.timeout.connect(lambda: self.step(1, wrap=True))
@@ -49,6 +62,17 @@ class MainWindow(QMainWindow):
         self._restore()
         self._update_title()
         self._update_actions()
+
+    # ================================================================ 파일 목록 (필름스트립과 동기화)
+    @property
+    def files(self) -> list[str]:
+        return self._files
+
+    @files.setter
+    def files(self, value: list[str]) -> None:
+        self._files = value
+        if hasattr(self, "filmstrip"):
+            self.filmstrip.set_files(value, getattr(self, "index", -1))
 
     # ================================================================ UI 구성
     def _act(self, text: str, slot, keys=(), tip: str = "") -> QAction:
@@ -88,6 +112,8 @@ class MainWindow(QMainWindow):
         self.a_esc = A("나가기", self.escape, ["Esc"])
         self.a_info = A("정보 표시", self.toggle_info, ["I"])
         self.a_info.setCheckable(True)
+        self.a_strip = A("필름스트립", self.toggle_filmstrip, ["T"])
+        self.a_strip.setCheckable(True)
 
         self.a_undo = A("실행 취소", self.undo, ["Ctrl+Z"])
         self.a_redo = A("다시 실행", self.redo, ["Ctrl+Y", "Ctrl+Shift+Z"])
@@ -96,6 +122,8 @@ class MainWindow(QMainWindow):
         self.a_flip_h = A("⇆ 좌우 반전", lambda: self._edit(edits.flip, True), ["H"])
         self.a_flip_v = A("⇅ 상하 반전", lambda: self._edit(edits.flip, False), ["V"])
         self.a_crop = A("✂ 자르기", self.toggle_crop, ["C"])
+        self.a_crop_ok = A("✔ 적용", self.canvas.commit_crop, tip="자르기 적용 (Enter)")
+        self.a_crop_cancel = A("✖ 취소", lambda: self.canvas.set_crop_mode(False), tip="자르기 취소 (Esc)")
         self.a_resize = A("크기 조정…", self.resize_dialog, ["Ctrl+R"])
         self.a_adjust = A("보정…", self.adjust_dialog, ["Ctrl+B"])
         self.a_gray = A("흑백", lambda: self._edit(edits.grayscale, keep_view=True), ["G"])
@@ -114,7 +142,7 @@ class MainWindow(QMainWindow):
                        self.a_copy, self.a_paste, self.a_copy_path, self.a_reveal, None,
                        self.a_delete, None, self.a_quit],
             "보기(&V)": [self.a_prev, self.a_next, self.a_first, self.a_last, None, self.a_fit,
-                       self.a_100, self.a_zin, self.a_zout, None, self.a_full, self.a_slide, self.a_info],
+                       self.a_100, self.a_zin, self.a_zout, None, self.a_full, self.a_slide, self.a_info, self.a_strip],
             "편집(&E)": [self.a_undo, self.a_redo, None, self.a_rot_l, self.a_rot_r, self.a_flip_h,
                        self.a_flip_v, None, self.a_crop, self.a_resize, None, self.a_adjust,
                        self.a_gray, self.a_blur, self.a_sharp],
@@ -136,6 +164,25 @@ class MainWindow(QMainWindow):
         self.addToolBar(tb)
         self.toolbar = tb
 
+        # 자르기 모드에서만 보이는 도구: 비율 선택 + 적용/취소
+        ctb = QToolBar("자르기", self)
+        ctb.setObjectName("crop_toolbar")
+        ctb.setMovable(False)
+        ctb.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        ctb.addWidget(QLabel("  자르기 비율 "))
+        self.ratio_box = QComboBox()
+        self.ratio_box.addItems([name for name, _ in CROP_RATIOS])
+        self.ratio_box.setFocusPolicy(Qt.NoFocus)
+        self.ratio_box.currentIndexChanged.connect(self._on_ratio_changed)
+        ctb.addWidget(self.ratio_box)
+        ctb.addSeparator()
+        ctb.addAction(self.a_crop_ok)
+        ctb.addAction(self.a_crop_cancel)
+        self.addToolBarBreak()
+        self.addToolBar(ctb)
+        ctb.hide()
+        self.crop_toolbar = ctb
+
         self.st_left, self.st_right = QLabel(), QLabel()
         self.statusBar().addWidget(self.st_left, 1)
         self.statusBar().addPermanentWidget(self.st_right)
@@ -146,6 +193,12 @@ class MainWindow(QMainWindow):
             self.restoreGeometry(geo)
         else:
             self.resize(1200, 800)
+        show_strip = str(self.settings.value("filmstrip", "true")).lower() == "true"
+        self.a_strip.setChecked(show_strip)
+        self.filmstrip.setVisible(show_strip)
+        idx = int(self.settings.value("crop_ratio", 0))
+        self.ratio_box.setCurrentIndex(idx if 0 <= idx < len(CROP_RATIOS) else 0)
+        self._on_ratio_changed(self.ratio_box.currentIndex())
 
     # ================================================================ 열기 / 탐색
     def open_path(self, path: str) -> None:
@@ -179,6 +232,7 @@ class MainWindow(QMainWindow):
             files.append(current)
             files.sort(key=lambda p: natural_key(os.path.basename(p)))
             self.files, self.index = files, files.index(current)
+        self.filmstrip.set_current(self.index)
         self._prefetch()
         self._update_status()
 
@@ -221,6 +275,7 @@ class MainWindow(QMainWindow):
 
     def _load_index(self, i: int) -> None:
         self.index = i
+        self.filmstrip.set_current(i)
         self.session = None
         self._load_started = time.perf_counter()
         self.st_left.setText(f"불러오는 중… {os.path.basename(self.files[i])}")
@@ -322,6 +377,7 @@ class MainWindow(QMainWindow):
         fmt = format_for_path(path) if path else ""
         writable = {bytes(f).decode().upper() for f in QImageWriter.supportedImageFormats()}
         if not path or fmt not in writable or fmt == "GIF":
+            # HEIC/AVIF/GIF 등은 원본을 덮지 않고 다른 이름으로 저장으로 유도
             return self.save_as()
         if QMessageBox.question(self, APP, f"원본 파일을 덮어쓸까요?\n{os.path.basename(path)}",
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
@@ -333,6 +389,9 @@ class MainWindow(QMainWindow):
             return False
         cur = self.session.path or os.path.join(self._last_dir(), "image.png")
         base, ext = os.path.splitext(cur)
+        if not format_for_path(cur) or format_for_path(cur) == "GIF":
+            ext = ".jpg"   # 쓰기 불가 형식(HEIC/AVIF 등)은 JPG를 기본으로 제안
+            cur = base + ext
         filters = list(WRITE_FORMATS)
         selected = next((f for f, (e, _) in WRITE_FORMATS.items()
                          if format_for_path(cur) == format_for_path("x" + e)), filters[1])
@@ -340,8 +399,8 @@ class MainWindow(QMainWindow):
                                                    ";;".join(filters), selected)
         if not path:
             return False
-        if not os.path.splitext(path)[1]:
-            path += WRITE_FORMATS.get(chosen, (".png", "PNG"))[0]
+        if not format_for_path(path):   # 확장자 없음/쓰기 불가 → 선택한 형식의 확장자로
+            path = os.path.splitext(path)[0] + WRITE_FORMATS.get(chosen, (".png", "PNG"))[0]
         return self._write(path, format_for_path(path))
 
     def _write(self, path: str, fmt: str) -> bool:
@@ -377,6 +436,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP, f"저장하지 못했습니다:\n{err}")
             return False
         self.loader.invalidate(path)
+        self.filmstrip.invalidate(path)
         self.session.mark_saved(path)
         self.statusBar().showMessage(f"저장됨: {path}", 3000)
         if not self.files or os.path.dirname(path) == os.path.dirname(self.files[0]) or len(self.files) <= 1:
@@ -401,6 +461,7 @@ class MainWindow(QMainWindow):
         self.loader.invalidate(path)
         self.session.dirty = False
         del self.files[self.index]
+        self.filmstrip.remove(self.index)
         if not self.files:
             self._show_empty("폴더에 남은 이미지가 없습니다")
             return
@@ -441,6 +502,9 @@ class MainWindow(QMainWindow):
         full = not self.isFullScreen()
         self.menuBar().setVisible(not full)
         self.toolbar.setVisible(not full)
+        self.filmstrip.setVisible(not full and self.a_strip.isChecked())
+        if full:
+            self.crop_toolbar.hide()
         self.statusBar().setVisible(not full)
         self.showFullScreen() if full else self.showNormal()
 
@@ -465,6 +529,39 @@ class MainWindow(QMainWindow):
             self.slideshow.start()
         else:
             self.a_slide.setChecked(False)
+
+    def toggle_filmstrip(self) -> None:
+        on = self.a_strip.isChecked()
+        self.settings.setValue("filmstrip", "true" if on else "false")
+        self.filmstrip.setVisible(on and not self.isFullScreen())
+
+    def _on_strip_clicked(self, i: int) -> None:
+        self._direction = 1 if i >= self.index else -1
+        self.go(i)
+        self.canvas.setFocus()
+
+    def _on_crop_mode(self, on: bool) -> None:
+        self.crop_toolbar.setVisible(on and not self.isFullScreen())
+        if on:
+            self._on_ratio_changed(self.ratio_box.currentIndex())
+
+    def _on_ratio_changed(self, idx: int) -> None:
+        self.settings.setValue("crop_ratio", idx)
+        ratio = CROP_RATIOS[idx][1] if 0 <= idx < len(CROP_RATIOS) else None
+        if ratio == "orig":
+            img = self.canvas.image()
+            ratio = img.width() / img.height() if not img.isNull() and img.height() else None
+        self.canvas.set_crop_ratio(ratio)
+
+    def open_from_other_instance(self, path: str) -> None:
+        """다른 실행(탐색기에서 더블클릭 등)이 보낸 경로를 이 창에서 연다."""
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        if path:
+            self.open_path(path)
 
     def toggle_info(self) -> None:
         self.canvas.show_overlay = self.a_info.isChecked()

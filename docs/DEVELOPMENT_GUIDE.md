@@ -46,6 +46,8 @@ picswift/
 ├── loader.py     # ImageLoader: 백그라운드 디코딩, LRU 캐시, 선로딩(prefetch) (Model/IO)
 ├── edits.py      # EditSession(실행취소 스택) + 순수 편집 함수들 (Model)
 ├── dialogs.py    # 크기조정, 보정(밝기/대비...) 대화상자 (실시간 미리보기)
+├── filmstrip.py  # 하단 썸네일 띠 + 백그라운드 썸네일 로더 (v1.1)
+├── single.py     # 단일 인스턴스: 이미 열린 창으로 파일 전달 (v1.1)
 └── utils.py      # 지원 확장자, 자연 정렬, 파일 크기 포맷, 탐색기 열기
 ```
 
@@ -110,7 +112,7 @@ picswift/
 | | 흑백 / 흐림 / 선명하게 | G / 메뉴 / 메뉴 |
 | | 클립보드 복사 / 붙여넣기 | Ctrl+C / Ctrl+V |
 
-지원 포맷(읽기): JPG, JPEG, PNG, BMP, GIF(애니메이션), WEBP(애니메이션), TIF/TIFF, ICO, JFIF, PBM/PGM/PPM, TGA 등 — Qt 플러그인 + Pillow 대체.
+지원 포맷(읽기): JPG, JPEG, PNG, BMP, GIF(애니메이션), WEBP(애니메이션), TIF/TIFF, ICO, JFIF, PBM/PGM/PPM, TGA, **HEIC/HEIF, AVIF**(v1.1) 등 — Qt 플러그인 + Pillow 대체.
 지원 포맷(쓰기): JPG(품질 지정), PNG, BMP, WEBP, TIFF.
 
 ---
@@ -183,5 +185,35 @@ apply(fn, *args)  : undo에 현재 상태 push → image = fn(image, *args) → 
 
 ---
 
-## 12. 로드맵 (차기 버전 후보)
-썸네일 필름스트립, 폴더 변경 감시, 비교 보기(2분할), 텍스트/화살표 주석, 일괄 변환·리사이즈, 색상 히스토그램, EXIF 패널, HEIC/AVIF(pillow-heif) 지원.
+## 12. v1.1 설계 — 편의성 업그레이드
+
+### 12.1 썸네일 필름스트립 (`filmstrip.py`)
+- 하단 가로 띠(QListWidget, IconMode, 가로 한 줄, 균일 크기). T 키로 표시/숨김, 상태는 QSettings에 기억, 전체화면에서는 자동 숨김.
+- **보이는 칸만** 썸네일 생성: 스크롤 후 50ms 디바운스 → 화면에 보이는 범위 ± 여유분만 요청.
+  스크롤로 범위가 바뀌면 아직 시작 안 된 작업은 `QThreadPool.clear()` 로 버려 낭비를 막는다.
+- 디코딩은 `QImageReader.setScaledSize()` — JPEG은 디코딩 단계에서 축소(DCT 스케일링)되어 원본 디코딩보다 수 배 빠르다.
+  Qt가 못 읽으면 Pillow `draft()` + `thumbnail()` 폴백(HEIC/AVIF 포함).
+- 현재 이미지 항목을 항상 가운데로 스크롤, 클릭하면 해당 이미지로 이동. 마우스 휠은 가로 스크롤로 변환.
+
+### 12.2 이미 열린 창에서 열기 (`single.py`)
+- `QLocalServer`(Windows 명명된 파이프) 이름 `PicSwift-<사용자명>`.
+- 두 번째 실행은 QApplication 생성 직후 서버에 접속을 시도 → 성공하면 **절대경로**를 UTF-8 한 줄로 보내고 즉시 종료.
+- 보내기 전 `AllowSetForegroundWindow(ASFW_ANY)` 호출: Windows는 백그라운드 프로세스의 창 앞으로 가져오기를 막기 때문에,
+  사용자가 방금 실행한(포그라운드 권한이 있는) 쪽이 권한을 넘겨준다.
+- 받은 쪽: 최소화 해제 → show/raise/activate → open_path. `--new-window` 인자로 새 창 강제 가능.
+- 설치파일은 QtNetwork(Qt6Network.dll)를 포함해야 한다.
+
+### 12.3 자르기 비율 고정 (`canvas.py`)
+- 비율: 자유 / 원본 비율 / 1:1 / 4:3 / 3:4 / 3:2 / 2:3 / 16:9 / 9:16. 자르기 모드에서만 툴바에 비율 상자 + 적용/취소 버튼 표시.
+- 선택 영역은 **이미지 좌표**로 저장(줌·이동해도 유지). 비율을 고르면 이미지 중앙에 최대 크기의 90% 영역을 바로 만들어 준다.
+- 드래그 계산(순수 함수 `constrain_point`): 고정점→현재점 벡터를 비율에 맞추고, 이미지 경계를 넘으면 비율을 유지한 채 축소.
+- 선택 영역 안쪽을 드래그하면 영역 이동(경계 안으로 고정).
+
+### 12.4 HEIC / AVIF 지원
+- AVIF: Pillow 11.2+ 내장 디코더. HEIC/HEIF: `pillow-heif` (`register_heif_opener()` 를 **처음 필요할 때만** 호출 → 시작 속도 유지).
+- 확장자 목록과 "연결 프로그램" 등록에 .heic .heif .avif 추가.
+- 쓰기는 지원하지 않는다: 이 형식을 편집 후 저장하면 원본을 덮지 않고 "다른 이름으로 저장"(기본 JPG)으로 유도.
+  → 알 수 없는 확장자를 PNG로 간주해 덮어쓰던 위험을 `format_for_path()` 가 빈 값을 돌려주게 바꿔 차단.
+
+## 13. 로드맵 (차기 버전 후보)
+폴더 변경 감시, 비교 보기(2분할), 텍스트/화살표 주석, 일괄 변환·리사이즈, 색상 히스토그램, EXIF 패널.

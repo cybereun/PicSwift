@@ -52,6 +52,14 @@ def main(argv: list[str] | None = None) -> int:
         except Exception:  # noqa: BLE001
             pass
     app = QApplication(argv)
+    args = [a for a in argv[1:] if not a.startswith("-")]
+    target = os.path.abspath(args[0]) if args else ""
+
+    # 이미 실행 중이면 그 창으로 경로를 넘기고 종료 (--new-window 로 새 창 강제)
+    from .single import InstanceServer, send_to_running
+    if "--new-window" not in argv and send_to_running(target):
+        return 0
+
     app.setApplicationName("PicSwift")
     app.setOrganizationName("PicSwift")
     icon = _resource("assets", "icon.png")
@@ -62,10 +70,12 @@ def main(argv: list[str] | None = None) -> int:
 
     from .window import MainWindow
     win = MainWindow()
+    server = InstanceServer(win)
+    server.received.connect(win.open_from_other_instance)
+    server.start()
     win.show()
-    args = [a for a in argv[1:] if not a.startswith("-")]
-    if args:
-        win.open_path(args[0])
+    if target:
+        win.open_path(target)
     return app.exec()
 
 

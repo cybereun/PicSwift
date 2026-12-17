@@ -31,8 +31,11 @@ class ImageCanvas(QWidget):
         self._offset = QPointF(0, 0)           # 이미지 좌상단의 위젯 좌표
         self._drag_from: QPoint | None = None
         self._crop_mode = False
-        self._crop_a: QPointF | None = None
-        self._crop_b: QPointF | None = None
+        # 자르기 선택은 "이미지 좌표"로 저장 → 줌/이동해도 유지된다 (v1.1)
+        self._crop_a: QPointF | None = None      # 고정점
+        self._crop_b: QPointF | None = None      # 끌고 있는 점
+        self._crop_ratio: float | None = None    # 가로/세로, None = 자유
+        self._crop_move_from: QPointF | None = None
         self._movie: QMovie | None = None
         self.message = ""                      # 빈 화면/오류 안내
         self.overlay_lines: list[str] = []
@@ -161,25 +164,46 @@ class ImageCanvas(QWidget):
             return
         self._crop_mode = on
         self._crop_a = self._crop_b = None
+        self._crop_move_from = None
         self.setCursor(Qt.CrossCursor if on else Qt.ArrowCursor)
+        if on and self._crop_ratio:
+            self._crop_default_rect()
         self.cropModeChanged.emit(on)
         self.update()
 
     def crop_mode(self) -> bool:
         return self._crop_mode
 
+    def set_crop_ratio(self, ratio: float | None) -> None:
+        """ratio = 가로/세로 (None = 자유). 자르기 중이면 중앙에 새 영역을 만든다."""
+        self._crop_ratio = ratio if ratio and ratio > 0 else None
+        if self._crop_mode:
+            if self._crop_ratio:
+                self._crop_default_rect()
+            self.update()
+
     def crop_rect(self) -> QRect:
         if self._crop_a is None or self._crop_b is None:
             return QRect()
-        a, b = self.to_image(self._crop_a), self.to_image(self._crop_b)
-        r = QRectF(a, b).normalized().toAlignedRect()
-        return r.intersected(self._img.rect())
+        r = QRectF(self._crop_a, self._crop_b).normalized()
+        return QRect(round(r.left()), round(r.top()), round(r.width()), round(r.height())) \
+            .intersected(self._img.rect())
 
     def commit_crop(self) -> None:
         r = self.crop_rect()
         self.set_crop_mode(False)
         if r.width() > 1 and r.height() > 1:
             self.cropFinished.emit(r)
+
+    def _bounds(self) -> QRectF:
+        return QRectF(0, 0, self._img.width(), self._img.height())
+
+    def _crop_default_rect(self) -> None:
+        r = default_crop_rect(self._img.width(), self._img.height(), self._crop_ratio)
+        self._crop_a, self._crop_b = r.topLeft(), r.bottomRight()
+
+    def _clamp_to_image(self, p: QPointF) -> QPointF:
+        return QPointF(min(max(p.x(), 0.0), self._img.width()), min(max(p.y(), 0.0), self._img.height()))
 
     # ------------------------------------------------------------ 이벤트
     def resizeEvent(self, e) -> None:
@@ -201,7 +225,13 @@ class ImageCanvas(QWidget):
     def mousePressEvent(self, e) -> None:
         if e.button() == Qt.LeftButton:
             if self._crop_mode:
-                self._crop_a = self._crop_b = e.position()
+                p = self._clamp_to_image(self.to_image(e.position()))
+                cur = QRectF(self._crop_a, self._crop_b).normalized() if self._crop_a else QRectF()
+                if cur.width() > 2 and cur.height() > 2 and cur.contains(p):
+                    self._crop_move_from = p           # 영역 안 → 이동
+                else:
+                    self._crop_a = self._crop_b = p    # 영역 밖 → 새로 그리기
+                    self._crop_move_from = None
             else:
                 self._drag_from = e.position().toPoint()
                 self.setCursor(Qt.ClosedHandCursor)
@@ -209,8 +239,19 @@ class ImageCanvas(QWidget):
 
     def mouseMoveEvent(self, e) -> None:
         if self._crop_mode and self._crop_a is not None and e.buttons() & Qt.LeftButton:
-            self._crop_b = e.position()
+            p = self.to_image(e.position())
+            if self._crop_move_from is not None:
+                r = move_rect_within(QRectF(self._crop_a, self._crop_b).normalized(),
+                                     p - self._crop_move_from, self._bounds())
+                self._crop_move_from = self._clamp_to_image(p)
+                self._crop_a, self._crop_b = r.topLeft(), r.bottomRight()
+            else:
+                self._crop_b = constrain_point(self._crop_a, p, self._crop_ratio, self._bounds())
             self.update()
+        elif self._crop_mode and self._crop_a is not None:
+            r = QRectF(self._crop_a, self._crop_b).normalized()
+            inside = r.width() > 2 and r.contains(self.to_image(e.position()))
+            self.setCursor(Qt.SizeAllCursor if inside else Qt.CrossCursor)
         elif self._drag_from is not None:
             d = e.position().toPoint() - self._drag_from
             self._drag_from = e.position().toPoint()
@@ -219,6 +260,7 @@ class ImageCanvas(QWidget):
             self.update()
 
     def mouseReleaseEvent(self, e) -> None:
+        self._crop_move_from = None
         if self._drag_from is not None:
             self._drag_from = None
             self.setCursor(Qt.ArrowCursor)
@@ -291,16 +333,24 @@ class ImageCanvas(QWidget):
             self._paint_badge(p, hint, QPoint(self.width() // 2, 30))
         else:
             wr = QRectF(self.to_widget(QPointF(r.topLeft())),
-                        self.to_widget(QPointF(r.topLeft() + QPoint(r.width(), r.height()))))
+                        self.to_widget(QPointF(r.x() + r.width(), r.y() + r.height())))
             for part in (QRectF(target.left(), target.top(), target.width(), wr.top() - target.top()),
                          QRectF(target.left(), wr.bottom(), target.width(), target.bottom() - wr.bottom()),
                          QRectF(target.left(), wr.top(), wr.left() - target.left(), wr.height()),
                          QRectF(wr.right(), wr.top(), target.right() - wr.right(), wr.height())):
                 if part.width() > 0 and part.height() > 0:
                     p.fillRect(part, shade)
+            # 3분할 안내선 (구도 잡기)
+            p.setPen(QPen(QColor(255, 255, 255, 90), 1))
+            for k in (1, 2):
+                x = wr.left() + wr.width() * k / 3
+                y = wr.top() + wr.height() * k / 3
+                p.drawLine(QPointF(x, wr.top()), QPointF(x, wr.bottom()))
+                p.drawLine(QPointF(wr.left(), y), QPointF(wr.right(), y))
             p.setPen(QPen(QColor(255, 255, 255), 1, Qt.DashLine))
             p.drawRect(wr)
-            self._paint_badge(p, f"{r.width()} × {r.height()}  ·  Enter 적용", QPoint(self.width() // 2, 30))
+            self._paint_badge(p, f"{r.width()} × {r.height()}  ·  안쪽 드래그 = 이동  ·  Enter 적용",
+                              QPoint(self.width() // 2, 30))
         p.restore()
 
     def _paint_badge(self, p: QPainter, text: str, center: QPoint) -> None:
@@ -335,3 +385,43 @@ class ImageCanvas(QWidget):
         f.setPointSizeF(f.pointSizeF() + 3)
         p.setFont(f)
         p.drawText(self.rect(), Qt.AlignCenter | Qt.TextWordWrap, text)
+
+
+# ---------------------------------------------------------------- 자르기 계산 (순수 함수, 단위 테스트 대상)
+def constrain_point(a: QPointF, p: QPointF, ratio: float | None, bounds: QRectF) -> QPointF:
+    """고정점 a 에서 p 쪽으로 끄는 사각형의 반대 꼭짓점. 비율(가로/세로)을 지키며 bounds 안으로 제한."""
+    w, h = p.x() - a.x(), p.y() - a.y()
+    sx = 1.0 if w >= 0 else -1.0
+    sy = 1.0 if h >= 0 else -1.0
+    w, h = abs(w), abs(h)
+    if ratio:
+        if w / ratio >= h:
+            h = w / ratio
+        else:
+            w = h * ratio
+    max_w = (bounds.right() - a.x()) if sx > 0 else (a.x() - bounds.left())
+    max_h = (bounds.bottom() - a.y()) if sy > 0 else (a.y() - bounds.top())
+    if ratio:
+        k = min(1.0, max_w / w if w else 1.0, max_h / h if h else 1.0)
+        w, h = w * k, h * k
+    else:
+        w, h = min(w, max_w), min(h, max_h)
+    return QPointF(a.x() + sx * w, a.y() + sy * h)
+
+
+def move_rect_within(r: QRectF, delta: QPointF, bounds: QRectF) -> QRectF:
+    out = r.translated(delta)
+    dx = max(bounds.left() - out.left(), 0) - max(out.right() - bounds.right(), 0)
+    dy = max(bounds.top() - out.top(), 0) - max(out.bottom() - bounds.bottom(), 0)
+    return out.translated(dx, dy)
+
+
+def default_crop_rect(img_w: int, img_h: int, ratio: float | None, fill: float = 0.9) -> QRectF:
+    """이미지 중앙에 비율을 지킨 최대 크기 × fill 영역."""
+    if not ratio:
+        ratio = img_w / img_h if img_h else 1.0
+    w, h = float(img_w), img_w / ratio
+    if h > img_h:
+        h, w = float(img_h), img_h * ratio
+    w, h = w * fill, h * fill
+    return QRectF((img_w - w) / 2, (img_h - h) / 2, w, h)

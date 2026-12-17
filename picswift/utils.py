@@ -9,6 +9,7 @@ import sys
 READ_EXTS = {
     ".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".dib", ".gif", ".webp",
     ".tif", ".tiff", ".ico", ".pbm", ".pgm", ".ppm", ".tga", ".xbm", ".xpm",
+    ".heic", ".heif", ".avif",  # v1.1: Pillow(+pillow-heif) 폴백으로 읽기 전용
 }
 WRITE_FORMATS = {  # 대화상자 필터 이름 -> (확장자, Qt 포맷)
     "JPEG (*.jpg *.jpeg)": (".jpg", "JPEG"),
@@ -59,9 +60,10 @@ def reveal_in_explorer(path: str) -> None:
 
 
 def format_for_path(path: str) -> str:
+    """저장 형식. 모르는/쓰기 불가 확장자는 "" (다른 형식으로 원본을 덮어쓰는 사고 방지)."""
     ext = os.path.splitext(path)[1].lower()
     return {
         ".jpg": "JPEG", ".jpeg": "JPEG", ".jpe": "JPEG", ".jfif": "JPEG",
         ".png": "PNG", ".webp": "WEBP", ".bmp": "BMP", ".dib": "BMP",
         ".tif": "TIFF", ".tiff": "TIFF", ".gif": "GIF", ".ico": "ICO",
-    }.get(ext, "PNG")
+    }.get(ext, "")

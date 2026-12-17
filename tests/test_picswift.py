@@ -174,3 +174,142 @@ def test_window_flow(folder, tmp_path, monkeypatch):
 
     # 휴지통 삭제 (offscreen 환경에서는 실패할 수 있어 결과만 확인)
     w.close()
+
+
+# ================================================================ v1.1
+from PySide6.QtCore import QPointF, QRectF  # noqa: E402
+
+from picswift.canvas import constrain_point, default_crop_rect, move_rect_within  # noqa: E402
+
+
+def test_format_for_unknown_ext_is_empty():
+    assert utils.format_for_path("a.heic") == ""
+    assert utils.format_for_path("a.avif") == ""
+    assert utils.format_for_path("a.JPG") == "JPEG"
+    assert utils.is_image("x.HEIC") and utils.is_image("x.avif")
+
+
+def test_crop_ratio_math():
+    b = QRectF(0, 0, 400, 300)
+    # 1:1 고정 → 드래그 방향과 무관하게 정사각형
+    p = constrain_point(QPointF(100, 100), QPointF(180, 130), 1.0, b)
+    assert (p.x(), p.y()) == (180, 180)
+    # 왼쪽 위로 끌어도 비율 유지
+    p = constrain_point(QPointF(200, 200), QPointF(40, 190), 16 / 9, b)
+    assert abs((200 - p.x()) / (200 - p.y()) - 16 / 9) < 1e-6
+    # 경계를 넘으면 비율을 지키며 축소
+    p = constrain_point(QPointF(300, 200), QPointF(900, 260), 1.0, b)
+    assert (p.x(), p.y()) == (400, 300)
+    # 자유 비율은 축별로 자르기만
+    p = constrain_point(QPointF(10, 10), QPointF(-50, 500), None, b)
+    assert (p.x(), p.y()) == (0, 300)
+    # 기본 영역: 중앙, 비율 유지, 90%
+    r = default_crop_rect(400, 300, 1.0)
+    assert abs(r.width() - 270) < 1e-6 and abs(r.height() - 270) < 1e-6
+    assert abs(r.center().x() - 200) < 1e-6 and abs(r.center().y() - 150) < 1e-6
+    # 이동은 경계 안으로 고정
+    m = move_rect_within(QRectF(300, 200, 80, 80), QPointF(100, 100), b)
+    assert (m.right(), m.bottom()) == (400, 300)
+
+
+def test_canvas_crop_with_ratio():
+    from picswift.canvas import ImageCanvas
+    c = ImageCanvas()
+    c.resize(800, 600)
+    c.set_image(make(400, 200))
+    got = []
+    c.cropFinished.connect(got.append)
+    c.set_crop_ratio(1.0)
+    c.set_crop_mode(True)
+    r = c.crop_rect()
+    assert r.width() == r.height() == 180          # 200 × 0.9
+    c.commit_crop()
+    assert got and got[0].width() == got[0].height()
+    assert not c.crop_mode()
+
+
+def test_heic_and_avif_decode(tmp_path):
+    import pillow_heif
+    from picswift.loader import decode_thumbnail
+    src = Image.new("RGB", (64, 40), (250, 10, 10))
+    heic = tmp_path / "사진.heic"
+    pillow_heif.from_pillow(src).save(str(heic), quality=90)
+    avif = tmp_path / "사진.avif"
+    src.save(avif)
+    for p in (heic, avif):
+        img, err = decode(str(p))
+        assert err == "" and img.size().toTuple() == (64, 40), (p, err)
+        assert QColor(img.pixel(30, 20)).red() > 200
+        t = decode_thumbnail(str(p), 32)
+        assert max(t.width(), t.height()) <= 32 and not t.isNull()
+
+
+def test_thumbnail_scaled_decode(tmp_path):
+    from picswift.loader import decode_thumbnail
+    p = tmp_path / "big.jpg"
+    Image.new("RGB", (2000, 1000), "blue").save(p)
+    t = decode_thumbnail(str(p), 96)
+    assert t.size().toTuple() == (96, 48)
+
+
+def test_filmstrip_loads_visible_thumbnails(folder):
+    from picswift.filmstrip import Filmstrip
+    files = utils.list_images(str(folder))
+    fs = Filmstrip()
+    fs.resize(800, 130)
+    fs.show()
+    clicked = []
+    fs.activated.connect(clicked.append)
+    fs.set_files(files, 2)
+    assert fs.count() == len(files) and fs.currentRow() == 2
+    # broken.png 를 제외한 4개가 백그라운드에서 생성됨
+    assert wait_for(lambda: (fs.wait() or True) and fs.thumbnail_count() == 4)
+    fs.remove(0)
+    assert fs.count() == len(files) - 1
+    fs.itemClicked.emit(fs.item(1))
+    assert clicked == [1]
+
+
+def test_single_instance_roundtrip():
+    from picswift.single import InstanceServer, send_to_running
+    name = f"PicSwift-test-{os.getpid()}"
+    assert not send_to_running("x", name)          # 서버 없음 → False
+    srv = InstanceServer(name=name)
+    assert srv.start()
+    got = []
+    srv.received.connect(got.append)
+    path = "C:\\사진 폴더\\한글 이름.jpg"
+    assert send_to_running(path, name)
+    assert wait_for(lambda: got == [path])
+    srv.close()
+
+
+def test_window_v11_flow(folder, monkeypatch):
+    from picswift.window import CROP_RATIOS, MainWindow
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    w = MainWindow()
+    w.resize(900, 600)
+    w.show()
+    files = utils.list_images(str(folder))
+    w.open_from_other_instance(files[2])
+    assert wait_for(lambda: w.session is not None and len(w.files) == 5)
+    assert w.filmstrip.count() == 5 and w.filmstrip.currentRow() == 2
+    # 필름스트립 클릭 → 이동
+    w.filmstrip.activated.emit(3)
+    assert wait_for(lambda: w.session and w.session.path == files[3])
+    assert w.filmstrip.currentRow() == 3
+    # T 토글
+    vis = w.filmstrip.isVisible()
+    w.a_strip.trigger()
+    assert w.filmstrip.isVisible() != vis
+    w.a_strip.trigger()
+    # 자르기: 비율 상자 1:1 → 정사각형으로 잘림
+    w.ratio_box.setCurrentIndex([n for n, _ in CROP_RATIOS].index("1:1"))
+    w.toggle_crop()
+    assert w.crop_toolbar.isVisible()
+    w.a_crop_ok.trigger()
+    img = w.session.image
+    assert img.width() == img.height()
+    assert not w.crop_toolbar.isVisible()
+    w.session.dirty = False
+    w.close()

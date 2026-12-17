@@ -1,3 +1,4 @@
 # PySide6 전체 패키지 대신 Essentials만 사용 (웹엔진/PDF 등 불필요한 수백 MB 제외)
 PySide6-Essentials>=6.6
-Pillow>=10.0
+Pillow>=11.2
+pillow-heif>=0.18

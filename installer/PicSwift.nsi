@@ -104,6 +104,9 @@ Section "탐색기 '연결 프로그램'에 추가" SecOpenWith
   !insertmacro AddExt ".tiff"
   !insertmacro AddExt ".ico"
   !insertmacro AddExt ".tga"
+  !insertmacro AddExt ".heic"
+  !insertmacro AddExt ".heif"
+  !insertmacro AddExt ".avif"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'  ; 탐색기에 변경 알림
 SectionEnd
 
@@ -139,6 +142,9 @@ Section "Uninstall"
   !insertmacro DelExt ".tiff"
   !insertmacro DelExt ".ico"
   !insertmacro DelExt ".tga"
+  !insertmacro DelExt ".heic"
+  !insertmacro DelExt ".heif"
+  !insertmacro DelExt ".avif"
   DeleteRegKey HKCU "${UNINST}"
   DeleteRegKey HKCU "Software\${APP}"   ; 설치 경로 + 앱 설정(창 위치 등)
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'

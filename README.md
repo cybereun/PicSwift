@@ -1,9 +1,9 @@
-# PicSwift 1.0 — 빠른 이미지 뷰어 + 간편 편집기 (Windows)
+# PicSwift 1.1 — 빠른 이미지 뷰어 + 간편 편집기 (Windows)
 
 빠르게 열고, 키보드로 휙휙 넘기고, 회전·자르기·보정까지 바로 하는 가벼운 이미지 앱.
 
 ## 가장 쉬운 설치 (권장)
-**`PicSwift_Setup_1.0.0.exe`** 더블클릭 → 다음 → 설치. 끝.
+**`PicSwift_Setup_1.1.0.exe`** ([Releases](../../releases)에서 다운로드) 더블클릭 → 다음 → 설치. 끝.
 - Python 내장 — 별도 설치·터미널 필요 없음, 관리자 권한 불필요 (`%LOCALAPPDATA%\Programs\PicSwift` 에 설치)
 - 시작 메뉴 / 바탕화면 바로가기, 탐색기 우클릭 **연결 프로그램** 등록(선택)
 - 제거: **설정 → 앱 → 설치된 앱 → PicSwift → 제거** (설정까지 깨끗이 삭제)
@@ -18,6 +18,12 @@
 
 > 가상환경과 빌드 임시파일은 `%LOCALAPPDATA%\PicSwift` 에 만들어집니다.
 > (Google Drive 같은 동기화 폴더에 수천 개 파일이 올라가지 않도록)
+
+## v1.1 새 기능
+- **썸네일 필름스트립**: 창 아래에 폴더 사진 미리보기 띠, 클릭으로 이동 (T 키로 표시/숨김)
+- **이미 열린 창에서 열기**: 탐색기에서 사진을 더블클릭해도 창이 새로 뜨지 않고 기존 창에서 열림
+- **자르기 비율 고정**: 자유 / 원본 / 1:1 / 4:3 / 3:4 / 3:2 / 2:3 / 16:9 / 9:16, 영역 이동, 3분할 안내선
+- **HEIC(아이폰 사진)·AVIF 지원**: 그대로 열어 보고 편집 후 JPG 등으로 저장
 
 ## 주요 기능
 - **보기**: 폴더 단위 탐색(자연 정렬), 백그라운드 디코딩 + 선로딩 캐시로 즉시 넘김, 커서 기준 휠 줌, 드래그 이동,
@@ -34,8 +40,9 @@
 | 화면 맞춤 / 실제 크기 | 0, F / 1 | 확대 / 축소 | + / − / 휠 |
 | 전체 화면 | F11, Enter, 더블클릭 | 나가기 | Esc |
 | 슬라이드쇼 | F5 | 정보 표시 | I |
+| 필름스트립 | T | 새 창으로 열기 | `PicSwift.exe --new-window 파일` |
 | 오른쪽 / 왼쪽 회전 | R / L | 좌우 / 상하 반전 | H / V |
-| 자르기 | C → 드래그 → Enter | 크기 조정 | Ctrl+R |
+| 자르기 | C → 비율 선택·드래그 → Enter | 크기 조정 | Ctrl+R |
 | 보정 | Ctrl+B | 흑백 | G |
 | 실행취소 / 다시실행 | Ctrl+Z / Ctrl+Y | 저장 / 다른 이름 | Ctrl+S / Ctrl+Shift+S |
 | 열기 / 폴더 열기 | Ctrl+O / Ctrl+Shift+O | 휴지통 삭제 | Delete |
@@ -49,7 +56,7 @@ PicSwift/
 ├── register_open_with.bat  "연결 프로그램" 등록
 ├── run_tests.bat           테스트 실행
 ├── installer/              설치파일 빌드 (build_installer.sh, PicSwift.nsi, launcher.c)
-├── picswift/               소스 (app, window, canvas, loader, edits, dialogs, utils)
+├── picswift/               소스 (app, window, canvas, loader, edits, dialogs, filmstrip, single, utils)
 ├── tests/                  헤드리스 자동 테스트
 ├── assets/                 아이콘
 └── docs/
