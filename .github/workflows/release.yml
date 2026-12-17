@@ -1,0 +1,79 @@
+# 태그(v1.2.3)를 푸시하면: 테스트 → Windows 설치파일 빌드 → GitHub Release 생성 + exe 첨부
+# 수동 실행(Actions 탭 > Release > Run workflow)도 가능: 이 경우 빌드만 하고 결과는 Artifacts로 보관
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q nsis mingw-w64 unzip libegl1 libgl1 libxkbcommon0 libfontconfig1 libglib2.0-0
+
+      - name: Check tag matches app version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          APP_VER=$(python -c "import re;print(re.search(r'__version__ = \"(.+?)\"', open('picswift/__init__.py').read()).group(1))")
+          if [ "v$APP_VER" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::태그($GITHUB_REF_NAME)와 picswift/__init__.py 버전(v$APP_VER)이 다릅니다"
+            exit 1
+          fi
+
+      - name: Test
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pip install -q -r requirements.txt pytest
+          python -m pytest -q tests
+
+      - name: Build Windows installer
+        run: bash installer/build_installer.sh
+
+      - name: Checksum
+        run: |
+          cd installer/out
+          sha256sum *.exe | tee SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PicSwift-installer
+          path: installer/out/*
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: PicSwift ${{ github.ref_name }}
+          files: |
+            installer/out/*.exe
+            installer/out/SHA256SUMS.txt
+          body: |
+            ## 설치
+            1. 아래 **PicSwift_Setup_*.exe** 를 내려받아 실행 → 다음 → 설치
+            2. Python·터미널·관리자 권한 불필요 (`%LOCALAPPDATA%\Programs\PicSwift` 에 설치)
+            3. "Windows의 PC 보호" 창이 뜨면 **추가 정보 → 실행** (코드 서명 인증서가 없는 개인 제작 앱)
+
+            제거: 설정 → 앱 → 설치된 앱 → PicSwift → 제거
+
+            ## 기능
+            - **보기**: 폴더 탐색, 선로딩으로 즉시 넘김, 휠 줌, 전체화면, 슬라이드쇼, EXIF 자동 회전, 애니메이션 GIF/WebP
+            - **편집**: 회전, 반전, 자르기, 크기 조정, 밝기·대비·채도·선명도, 흑백, 흐리게, 선명하게, 실행취소/다시실행
+            - **파일**: 안전한 저장, JPG 품질 지정, 휴지통 삭제, 클립보드, 드래그&드롭, 한글 경로 지원
+
+            무결성 확인용 SHA-256 값은 첨부된 `SHA256SUMS.txt` 참고.
+          generate_release_notes: true

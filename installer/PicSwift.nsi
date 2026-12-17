@@ -1,7 +1,9 @@
 ; PicSwift 설치 스크립트 (NSIS 3) — 관리자 권한 없이 사용자 폴더에 설치
 Unicode true
 !define APP      "PicSwift"
-!define VERSION  "1.0.0"
+!ifndef VERSION
+  !define VERSION "1.0.0"   ; build_installer.sh 가 picswift/__init__.py 버전으로 전달
+!endif
 !define STAGE    "stage"          ; build_installer.sh 가 채우는 폴더
 !define UNINST   "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP}"
 !define APPKEY   "Software\Classes\Applications\${APP}.exe"
@@ -16,7 +18,7 @@ SetCompressorDictSize 64
 ManifestDPIAware true
 BrandingText "${APP} ${VERSION}"
 
-VIProductVersion "1.0.0.0"
+VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileDescription" "${APP} 설치 프로그램"
 VIAddVersionKey "FileVersion" "${VERSION}"

@@ -5,6 +5,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 PYVER=3.12.10
+VERSION=$(python3 -c "import re;print(re.search(r'__version__ = \"(.+?)\"', open('../picswift/__init__.py').read()).group(1))")
+echo "PicSwift $VERSION"
 WORK=build; STAGE=stage
 rm -rf "$WORK" "$STAGE" out && mkdir -p "$WORK/wheels" "$STAGE/python" out
 
@@ -63,5 +65,5 @@ cp -r ../picswift ../assets ../PicSwift.pyw ../README.md "$STAGE/app/"
 find "$STAGE/app" -name __pycache__ -prune -exec rm -rf {} +
 
 echo "[6/6] 설치파일 생성 (NSIS)"
-makensis -V2 PicSwift.nsi
+makensis -V2 -DVERSION="$VERSION" PicSwift.nsi
 ls -la out/

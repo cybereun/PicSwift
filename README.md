@@ -67,3 +67,10 @@ python -m pytest -q tests
 ## 설치파일 다시 만들기
 Linux 또는 WSL에서 `installer/build_installer.sh` 실행 → `installer/out/PicSwift_Setup_<버전>.exe`
 (필요: nsis, mingw-w64, python3, curl, unzip — Windows용 Python·Qt를 내려받아 필요한 부분만 담아 23MB로 압축)
+
+## 새 버전 출시 (자동 릴리스)
+1. `picswift/__init__.py` 의 `__version__` 을 올린다 (예: `1.0.1`) → 커밋·푸시
+2. 같은 버전으로 태그 푸시: `git tag v1.0.1 && git push origin v1.0.1`
+   (또는 GitHub 웹 Releases → Draft a new release 에서 새 태그 생성)
+3. GitHub Actions(`.github/workflows/release.yml`)가 테스트 → 설치파일 빌드 → Release 생성 + exe 첨부까지 자동 처리
+   - 태그와 `__version__` 이 다르면 빌드를 중단해 잘못된 버전 배포를 막는다
