@@ -1,10 +1,11 @@
 """편집 함수(순수 함수: QImage -> QImage)와 실행취소 가능한 EditSession."""
 from __future__ import annotations
 
+import math
 from typing import Callable
 
-from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtGui import QImage, QTransform
+from PySide6.QtCore import QLineF, QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF, QTransform
 
 MAX_UNDO_STEPS = 30
 MAX_UNDO_BYTES = 1024 * 1024 * 1024  # 1GB
@@ -145,3 +146,114 @@ class EditSession:
             self._undo.pop(0)
         while self._undo and sum(i.sizeInBytes() for i in self._undo) > MAX_UNDO_BYTES:
             self._undo.pop(0)
+
+
+# ---------------------------------------------------------------- 주석: 모자이크 · 화살표 · 텍스트 (v1.2)
+def default_sizes(img: QImage) -> dict[str, int]:
+    """이미지 짧은 변에 비례한 기본 크기 → 4000px 사진에서도, 800px 캡처에서도 보기 좋은 굵기."""
+    s = max(1, min(img.width(), img.height()))
+    return {"line": max(2, round(s * 0.006)), "text": max(14, round(s * 0.04)), "block": max(6, round(s * 0.02))}
+
+
+def _paintable(img: QImage) -> QImage:
+    fmt = QImage.Format_ARGB32_Premultiplied if img.hasAlphaChannel() else QImage.Format_RGB32
+    return img.convertToFormat(fmt)  # 항상 새 버퍼 (원본은 실행취소 스택에 그대로)
+
+
+def _region(img: QImage, rect: QRect) -> QRect:
+    return rect.normalized().intersected(img.rect())
+
+
+def pixelate(img: QImage, rect: QRect, block: int) -> QImage:
+    r = _region(img, rect)
+    if r.isEmpty():
+        return img
+    part = img.copy(r)
+    small = part.scaled(max(1, r.width() // max(1, block)), max(1, r.height() // max(1, block)),
+                        Qt.IgnoreAspectRatio, Qt.SmoothTransformation)   # 블록 평균색
+    big = small.scaled(r.width(), r.height(), Qt.IgnoreAspectRatio, Qt.FastTransformation)  # 계단 모양
+    out = _paintable(img)
+    p = QPainter(out)
+    p.drawImage(r.topLeft(), big)
+    p.end()
+    return out
+
+
+def blur_region(img: QImage, rect: QRect, radius: float) -> QImage:
+    from PIL import ImageFilter
+    r = _region(img, rect)
+    if r.isEmpty():
+        return img
+    # 가장자리까지 고르게 흐리도록 여유를 두고 잘라서 흐린 뒤 원래 영역만 붙인다
+    pad = int(radius * 3)
+    outer = r.adjusted(-pad, -pad, pad, pad).intersected(img.rect())
+    blurred = pil_to_qimage(qimage_to_pil(img.copy(outer)).filter(ImageFilter.GaussianBlur(radius)))
+    out = _paintable(img)
+    p = QPainter(out)
+    p.drawImage(r.topLeft(), blurred, QRect(r.topLeft() - outer.topLeft(), r.size()))
+    p.end()
+    return out
+
+
+def fill_region(img: QImage, rect: QRect, color: QColor) -> QImage:
+    r = _region(img, rect)
+    if r.isEmpty():
+        return img
+    out = _paintable(img)
+    p = QPainter(out)
+    p.fillRect(r, color)
+    p.end()
+    return out
+
+
+def draw_arrow(img: QImage, p1: QPointF, p2: QPointF, color: QColor, width: int) -> QImage:
+    line = QLineF(p1, p2)
+    if line.length() < 2:
+        return img
+    head = max(width * 4.0, 12.0)
+    out = _paintable(img)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.Antialiasing)
+    # 선은 화살촉 밑변까지만 그려야 끝이 뭉툭하게 튀어나오지 않는다
+    shaft = QLineF(p1, p2)
+    shaft.setLength(max(0.0, line.length() - head * 0.8))
+    p.setPen(QPen(color, width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+    p.drawLine(shaft)
+    ang = math.atan2(p1.y() - p2.y(), p1.x() - p2.x())
+    spread = math.radians(25)
+    tip = QPolygonF([p2,
+                     QPointF(p2.x() + head * math.cos(ang + spread), p2.y() + head * math.sin(ang + spread)),
+                     QPointF(p2.x() + head * math.cos(ang - spread), p2.y() + head * math.sin(ang - spread))])
+    p.setPen(Qt.NoPen)
+    p.setBrush(color)
+    p.drawPolygon(tip)
+    p.end()
+    return out
+
+
+def draw_text(img: QImage, pos: QPointF, text: str, color: QColor, size: int, box: bool = True) -> QImage:
+    if not text.strip():
+        return img
+    out = _paintable(img)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.TextAntialiasing)
+    font = QFont()
+    font.setPixelSize(max(6, size))
+    font.setBold(True)
+    p.setFont(font)
+    fm = p.fontMetrics()
+    lines = text.splitlines() or [text]
+    w = max(fm.horizontalAdvance(s) for s in lines)
+    h = fm.height() * len(lines)
+    pad = round(size * 0.35)
+    rect = QRectF(pos.x(), pos.y(), w + pad * 2, h + pad * 2)
+    if box:  # 반투명 배경: 사진 위 어디서나 읽히게
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 150) if color.lightness() > 110 else QColor(255, 255, 255, 190))
+        p.drawRoundedRect(rect, pad, pad)
+    p.setPen(color)
+    for i, s in enumerate(lines):
+        p.drawText(QPointF(pos.x() + pad, pos.y() + pad + fm.ascent() + i * fm.height()), s)
+    p.end()
+    return out

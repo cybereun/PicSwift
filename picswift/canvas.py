@@ -1,7 +1,7 @@
 """ImageCanvas: 맞춤/확대/이동/자르기 선택/정보 오버레이/애니메이션 재생."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QLineF, QPoint, QPointF, QRect, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import (QColor, QFont, QImage, QMovie, QPainter, QPen, QPixmap)
 from PySide6.QtWidgets import QWidget
 
@@ -16,6 +16,17 @@ class ImageCanvas(QWidget):
     cropFinished = Signal(QRect)      # 이미지 좌표계
     cropModeChanged = Signal(bool)
     doubleClicked = Signal()
+    # 주석 도구 (v1.2): 결과는 이미지 좌표
+    annotateRect = Signal(QRect)
+    annotateLine = Signal(QPointF, QPointF)
+    annotatePoint = Signal(QPointF)
+    toolChanged = Signal(str)   # "" = 도구 없음
+
+    TOOL_HINTS = {
+        "mosaic": "가릴 영역을 드래그  ·  여러 번 가능  ·  Esc 끝내기",
+        "arrow": "시작점에서 끝점으로 드래그  ·  Esc 끝내기",
+        "text": "글자를 넣을 위치를 클릭  ·  Esc 끝내기",
+    }
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -36,6 +47,9 @@ class ImageCanvas(QWidget):
         self._crop_b: QPointF | None = None      # 끌고 있는 점
         self._crop_ratio: float | None = None    # 가로/세로, None = 자유
         self._crop_move_from: QPointF | None = None
+        self._tool = ""                          # "", "mosaic", "arrow", "text"
+        self._tool_a: QPointF | None = None
+        self._tool_b: QPointF | None = None
         self._movie: QMovie | None = None
         self.message = ""                      # 빈 화면/오류 안내
         self.overlay_lines: list[str] = []
@@ -162,6 +176,8 @@ class ImageCanvas(QWidget):
     def set_crop_mode(self, on: bool) -> None:
         if self._img.isNull() and on:
             return
+        if on and self._tool:
+            self.set_tool("")
         self._crop_mode = on
         self._crop_a = self._crop_b = None
         self._crop_move_from = None
@@ -173,6 +189,21 @@ class ImageCanvas(QWidget):
 
     def crop_mode(self) -> bool:
         return self._crop_mode
+
+    # ------------------------------------------------------------ 주석 도구
+    def set_tool(self, tool: str) -> None:
+        if tool and self._img.isNull():
+            return
+        if tool and self._crop_mode:
+            self.set_crop_mode(False)
+        self._tool = tool
+        self._tool_a = self._tool_b = None
+        self.setCursor(Qt.CrossCursor if tool else Qt.ArrowCursor)
+        self.toolChanged.emit(tool)
+        self.update()
+
+    def tool(self) -> str:
+        return self._tool
 
     def set_crop_ratio(self, ratio: float | None) -> None:
         """ratio = 가로/세로 (None = 자유). 자르기 중이면 중앙에 새 영역을 만든다."""
@@ -223,6 +254,10 @@ class ImageCanvas(QWidget):
         self._set_zoom(self._zoom * (ZOOM_STEP ** steps), e.position())
 
     def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.LeftButton and self._tool:
+            self._tool_a = self._tool_b = self._clamp_to_image(self.to_image(e.position()))
+            self.update()
+            return
         if e.button() == Qt.LeftButton:
             if self._crop_mode:
                 p = self._clamp_to_image(self.to_image(e.position()))
@@ -238,6 +273,10 @@ class ImageCanvas(QWidget):
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e) -> None:
+        if self._tool and self._tool_a is not None and e.buttons() & Qt.LeftButton:
+            self._tool_b = self._clamp_to_image(self.to_image(e.position()))
+            self.update()
+            return
         if self._crop_mode and self._crop_a is not None and e.buttons() & Qt.LeftButton:
             p = self.to_image(e.position())
             if self._crop_move_from is not None:
@@ -261,13 +300,27 @@ class ImageCanvas(QWidget):
 
     def mouseReleaseEvent(self, e) -> None:
         self._crop_move_from = None
+        if self._tool and self._tool_a is not None and e.button() == Qt.LeftButton:
+            a, b = self._tool_a, self._tool_b or self._tool_a
+            self._tool_a = self._tool_b = None
+            self.update()
+            if self._tool == "mosaic":
+                r = QRectF(a, b).normalized().toAlignedRect().intersected(self._img.rect())
+                if r.width() > 2 and r.height() > 2:
+                    self.annotateRect.emit(r)
+            elif self._tool == "arrow":
+                if QLineF(a, b).length() > 3:
+                    self.annotateLine.emit(a, b)
+            elif self._tool == "text":
+                self.annotatePoint.emit(a)
+            return
         if self._drag_from is not None:
             self._drag_from = None
             self.setCursor(Qt.ArrowCursor)
         super().mouseReleaseEvent(e)
 
     def mouseDoubleClickEvent(self, e) -> None:
-        if not self._crop_mode:
+        if not self._crop_mode and not self._tool:
             self.doubleClicked.emit()
 
     def keyPressEvent(self, e) -> None:
@@ -298,6 +351,8 @@ class ImageCanvas(QWidget):
             p.drawPixmap(visible, self._pix, src)
         if self._crop_mode:
             self._paint_crop(p, target)
+        if self._tool:
+            self._paint_tool(p)
         if self.show_overlay and self.overlay_lines:
             self._paint_overlay(p)
 
@@ -351,6 +406,24 @@ class ImageCanvas(QWidget):
             p.drawRect(wr)
             self._paint_badge(p, f"{r.width()} × {r.height()}  ·  안쪽 드래그 = 이동  ·  Enter 적용",
                               QPoint(self.width() // 2, 30))
+        p.restore()
+
+    def _paint_tool(self, p: QPainter) -> None:
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing)
+        if self._tool_a is not None and self._tool_b is not None:
+            a, b = self.to_widget(self._tool_a), self.to_widget(self._tool_b)
+            if self._tool == "mosaic":
+                r = QRectF(a, b).normalized()
+                p.fillRect(r, QColor(255, 255, 255, 50))
+                p.setPen(QPen(QColor(255, 255, 255), 1, Qt.DashLine))
+                p.drawRect(r)
+            elif self._tool == "arrow":
+                p.setPen(QPen(QColor(255, 80, 80), 3, Qt.SolidLine, Qt.RoundCap))
+                p.drawLine(a, b)
+                p.setBrush(QColor(255, 80, 80))
+                p.drawEllipse(b, 5, 5)
+        self._paint_badge(p, self.TOOL_HINTS.get(self._tool, ""), QPoint(self.width() // 2, 30))
         p.restore()
 
     def _paint_badge(self, p: QPainter, text: str, center: QPoint) -> None:

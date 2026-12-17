@@ -1,0 +1,177 @@
+"""EXIF 읽기(사람이 읽는 형태) + 저장 시 메타데이터 유지/정리."""
+from __future__ import annotations
+
+import os
+import time
+from dataclasses import dataclass
+
+# EXIF 태그 번호 (Pillow ExifTags 와 동일, 의존 없이 쓰려고 상수로)
+IFD_EXIF, IFD_GPS = 0x8769, 0x8825
+MAKE, MODEL, ORIENTATION, SOFTWARE, DATETIME = 0x010F, 0x0110, 0x0112, 0x0131, 0x0132
+DT_ORIGINAL, EXPOSURE, FNUMBER, ISO = 0x9003, 0x829A, 0x829D, 0x8827
+FOCAL, FOCAL35, LENS, BIAS, FLASH = 0x920A, 0xA405, 0xA434, 0x9204, 0x9209
+PIXEL_X, PIXEL_Y = 0xA002, 0xA003
+
+# 메타데이터 처리 방식
+KEEP, STRIP_GPS, STRIP_ALL = "keep", "strip_gps", "strip_all"
+
+
+@dataclass
+class Info:
+    sections: list[tuple[str, list[tuple[str, str]]]]
+    gps: tuple[float, float] | None = None
+
+
+# ---------------------------------------------------------------- 읽기
+def _num(v) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+
+
+def _text(v) -> str:
+    if isinstance(v, bytes):
+        v = v.split(b"\x00", 1)[0].decode("utf-8", "replace")
+    return str(v).strip().strip("\x00")
+
+
+def _dms(values, ref) -> float | None:
+    try:
+        d, m, s = (float(x) for x in values)
+    except (TypeError, ValueError, ZeroDivisionError):
+        return None
+    deg = d + m / 60 + s / 3600
+    return -deg if _text(ref).upper() in ("S", "W") else deg
+
+
+def _exposure(v) -> str:
+    t = _num(v)
+    if not t:
+        return ""
+    return f"1/{round(1 / t)} 초" if t < 1 else f"{t:g} 초"
+
+
+def _date(v) -> str:
+    s = _text(v)
+    # "2025:05:01 10:20:30" -> "2025-05-01 10:20:30"
+    return s[:10].replace(":", "-") + s[10:] if len(s) >= 10 and s[4] == ":" else s
+
+
+def read_info(path: str, width: int = 0, height: int = 0) -> Info:
+    """파일·촬영·위치 정보를 표시용 문자열로. 실패해도 파일 정보는 돌려준다."""
+    file_rows: list[tuple[str, str]] = [("이름", os.path.basename(path))]
+    if width and height:
+        mp = width * height / 1_000_000
+        file_rows.append(("해상도", f"{width} × {height}  ({mp:.1f} MP)"))
+    try:
+        st = os.stat(path)
+        from .utils import human_size
+        file_rows.append(("크기", human_size(st.st_size)))
+        file_rows.append(("수정한 날짜", time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))))
+    except OSError:
+        pass
+    file_rows.append(("폴더", os.path.dirname(path)))
+    info = Info([("파일", file_rows)])
+
+    try:
+        from .loader import open_with_pillow
+        with open_with_pillow(path) as im:
+            fmt = im.format or ""
+            exif = im.getexif()
+            icc = bool(im.info.get("icc_profile"))
+    except Exception:  # noqa: BLE001 - 손상/미지원 파일
+        return info
+    if fmt:
+        file_rows.insert(1, ("형식", fmt + ("  · 색 프로필 포함" if icc else "")))
+    if not exif:
+        return info
+
+    ex = exif.get_ifd(IFD_EXIF)
+    shot: list[tuple[str, str]] = []
+
+    def add(label: str, value: str) -> None:
+        if value:
+            shot.append((label, value))
+
+    add("촬영 날짜", _date(ex.get(DT_ORIGINAL) or exif.get(DATETIME, "")))
+    make, model = _text(exif.get(MAKE, "")), _text(exif.get(MODEL, ""))
+    add("카메라", model if make and model.lower().startswith(make.lower().split()[0]) else f"{make} {model}".strip())
+    add("렌즈", _text(ex.get(LENS, "")))
+    f, f35 = _num(ex.get(FOCAL)), _num(ex.get(FOCAL35))
+    if f:
+        add("초점 거리", f"{f:g} mm" + (f"  (35mm 환산 {f35:g} mm)" if f35 else ""))
+    fn = _num(ex.get(FNUMBER))
+    add("조리개", f"f/{fn:g}" if fn else "")
+    add("셔터 속도", _exposure(ex.get(EXPOSURE)))
+    iso = ex.get(ISO)
+    add("ISO", str(iso[0] if isinstance(iso, tuple) else iso) if iso else "")
+    bias = _num(ex.get(BIAS))
+    add("노출 보정", f"{bias:+.1f} EV" if bias else "")
+    flash = ex.get(FLASH)
+    if flash is not None:
+        add("플래시", "사용" if int(flash) & 1 else "사용 안 함")
+    add("소프트웨어", _text(exif.get(SOFTWARE, "")))
+    if shot:
+        info.sections.append(("촬영 정보", shot))
+
+    gps = exif.get_ifd(IFD_GPS)
+    if gps and 2 in gps and 4 in gps:
+        lat, lon = _dms(gps[2], gps.get(1, "N")), _dms(gps[4], gps.get(3, "E"))
+        if lat is not None and lon is not None:
+            info.gps = (lat, lon)
+            rows = [("위도, 경도", f"{lat:.5f}, {lon:.5f}")]
+            alt = _num(gps.get(6))
+            if alt is not None:
+                rows.append(("고도", f"{alt:.0f} m"))
+            info.sections.append(("위치 (GPS)", rows))
+    return info
+
+
+# ---------------------------------------------------------------- 저장 시 정리
+def clean_exif(exif, width: int, height: int, mode: str = KEEP) -> bytes:
+    """픽셀에 이미 반영된 방향은 1로, 크기 태그 갱신, 필요시 GPS/전체 제거. IFD1 썸네일은 Pillow가 쓰지 않음."""
+    if mode == STRIP_ALL or exif is None or not len(exif):
+        return b""
+    if ORIENTATION in exif:
+        exif[ORIENTATION] = 1
+    ex = exif.get_ifd(IFD_EXIF)
+    if ex:
+        ex[PIXEL_X], ex[PIXEL_Y] = width, height
+    if mode == STRIP_GPS and IFD_GPS in exif:
+        del exif[IFD_GPS]
+    return exif.tobytes()
+
+
+def source_metadata(path: str):
+    """원본 파일의 (Exif 객체, ICC 프로필). 없거나 못 읽으면 (None, None)."""
+    if not path or not os.path.exists(path):
+        return None, None
+    try:
+        from .loader import open_with_pillow
+        with open_with_pillow(path) as im:
+            return im.getexif(), im.info.get("icc_profile")
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+PILLOW_FORMATS = {"JPEG", "WEBP", "PNG"}   # EXIF 를 함께 쓸 수 있는 형식
+
+
+def save_pillow(im, path: str, fmt: str, quality: int, exif: bytes, icc) -> None:
+    """Pillow 로 저장 (EXIF/ICC 포함). JPEG 은 4:2:0 대신 고품질일 때 4:4:4."""
+    kw: dict = {}
+    if exif:
+        kw["exif"] = exif
+    if icc:
+        kw["icc_profile"] = icc
+    if fmt == "JPEG":
+        if im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        q = quality if quality > 0 else 92
+        kw.update(quality=q, optimize=True, subsampling=0 if q >= 90 else 2)
+    elif fmt == "WEBP":
+        kw.update(quality=quality if quality > 0 else 90, method=4)
+    elif fmt == "PNG":
+        kw.update(optimize=False, compress_level=6)
+    im.save(path, fmt, **kw)

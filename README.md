@@ -1,9 +1,9 @@
-# PicSwift 1.1 — 빠른 이미지 뷰어 + 간편 편집기 (Windows)
+# PicSwift 1.2 — 빠른 이미지 뷰어 + 간편 편집기 (Windows)
 
 빠르게 열고, 키보드로 휙휙 넘기고, 회전·자르기·보정까지 바로 하는 가벼운 이미지 앱.
 
 ## 가장 쉬운 설치 (권장)
-**`PicSwift_Setup_1.1.0.exe`** ([Releases](../../releases)에서 다운로드) 더블클릭 → 다음 → 설치. 끝.
+**`PicSwift_Setup_1.2.0.exe`** ([Releases](../../releases)에서 다운로드) 더블클릭 → 다음 → 설치. 끝.
 - Python 내장 — 별도 설치·터미널 필요 없음, 관리자 권한 불필요 (`%LOCALAPPDATA%\Programs\PicSwift` 에 설치)
 - 시작 메뉴 / 바탕화면 바로가기, 탐색기 우클릭 **연결 프로그램** 등록(선택)
 - 제거: **설정 → 앱 → 설치된 앱 → PicSwift → 제거** (설정까지 깨끗이 삭제)
@@ -19,7 +19,20 @@
 > 가상환경과 빌드 임시파일은 `%LOCALAPPDATA%\PicSwift` 에 만들어집니다.
 > (Google Drive 같은 동기화 폴더에 수천 개 파일이 올라가지 않도록)
 
-## v1.1 새 기능
+![PicSwift](docs/screenshot.png)
+
+## v1.2 새 기능
+- **일괄 처리** (Ctrl+Shift+B): 여러 장을 한 번에 크기 조정·형식 변환(HEIC→JPG 등)·회전·메타데이터 정리. 원본은 그대로, 결과는 `PicSwift_출력` 폴더에
+- **촬영 정보(EXIF)**: 정보 패널(I)에서 카메라·렌즈·노출·GPS 확인, 지도에서 보기. 편집 후 저장해도 촬영 정보와 색 프로필 유지, 위치 정보만 지우고 저장 가능
+- **모자이크·화살표·텍스트** (M / A / Shift+T): 개인정보 가리기, 설명 달기. 여러 번 연속 작업, 각각 실행취소 가능
+- **최근 항목 + 폴더 자동 갱신**: 파일 메뉴에서 최근 연 폴더/파일, 폴더에 사진이 추가·삭제·수정되면 바로 반영
+- **업데이트 알림**: 새 버전이 나오면 알려줌 (하루 1회, 도움말 메뉴에서 끄기 가능)
+
+| 모자이크·화살표·텍스트 | 일괄 처리 |
+|---|---|
+| ![주석](docs/screenshot_annotate.png) | ![일괄 처리](docs/screenshot_batch.png) |
+
+## v1.1 기능
 - **썸네일 필름스트립**: 창 아래에 폴더 사진 미리보기 띠, 클릭으로 이동 (T 키로 표시/숨김)
 - **이미 열린 창에서 열기**: 탐색기에서 사진을 더블클릭해도 창이 새로 뜨지 않고 기존 창에서 열림
 - **자르기 비율 고정**: 자유 / 원본 / 1:1 / 4:3 / 3:4 / 3:2 / 2:3 / 16:9 / 9:16, 영역 이동, 3분할 안내선
@@ -39,11 +52,12 @@
 | 다음 / 이전 | → Space / ← Backspace | 처음 / 마지막 | Home / End |
 | 화면 맞춤 / 실제 크기 | 0, F / 1 | 확대 / 축소 | + / − / 휠 |
 | 전체 화면 | F11, Enter, 더블클릭 | 나가기 | Esc |
-| 슬라이드쇼 | F5 | 정보 표시 | I |
+| 슬라이드쇼 | F5 | 정보 패널 | I |
 | 필름스트립 | T | 새 창으로 열기 | `PicSwift.exe --new-window 파일` |
 | 오른쪽 / 왼쪽 회전 | R / L | 좌우 / 상하 반전 | H / V |
 | 자르기 | C → 비율 선택·드래그 → Enter | 크기 조정 | Ctrl+R |
 | 보정 | Ctrl+B | 흑백 | G |
+| 모자이크 / 화살표 / 텍스트 | M / A / Shift+T | 일괄 처리 | Ctrl+Shift+B |
 | 실행취소 / 다시실행 | Ctrl+Z / Ctrl+Y | 저장 / 다른 이름 | Ctrl+S / Ctrl+Shift+S |
 | 열기 / 폴더 열기 | Ctrl+O / Ctrl+Shift+O | 휴지통 삭제 | Delete |
 | 이미지 복사 / 붙여넣기 | Ctrl+C / Ctrl+V | 탐색기에서 보기 | Ctrl+E |
@@ -56,7 +70,8 @@ PicSwift/
 ├── register_open_with.bat  "연결 프로그램" 등록
 ├── run_tests.bat           테스트 실행
 ├── installer/              설치파일 빌드 (build_installer.sh, PicSwift.nsi, launcher.c)
-├── picswift/               소스 (app, window, canvas, loader, edits, dialogs, filmstrip, single, utils)
+├── picswift/               소스 (app, window, canvas, loader, edits, dialogs, filmstrip, single,
+│                           batch, metadata, infopanel, recent, updater, utils)
 ├── tests/                  헤드리스 자동 테스트
 ├── assets/                 아이콘
 └── docs/
@@ -81,3 +96,11 @@ Linux 또는 WSL에서 `installer/build_installer.sh` 실행 → `installer/out/
    (또는 GitHub 웹 Releases → Draft a new release 에서 새 태그 생성)
 3. GitHub Actions(`.github/workflows/release.yml`)가 테스트 → 설치파일 빌드 → Release 생성 + exe 첨부까지 자동 처리
    - 태그와 `__version__` 이 다르면 빌드를 중단해 잘못된 버전 배포를 막는다
+
+## 오픈소스 구성요소
+설치파일에는 Python, Qt/PySide6(LGPL-3.0), Pillow, pi-heif(libheif·libde265, LGPL-3.0) 등이 포함됩니다.
+자세한 목록과 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 를 참고하세요.
+
+## 개인정보
+PicSwift 는 사진을 어디에도 업로드하지 않습니다. 네트워크 사용은 **업데이트 확인**(GitHub 에 최신 버전 번호만 조회, 하루 1회, 끌 수 있음)과
+사용자가 직접 누른 **지도에서 보기** 링크뿐입니다.

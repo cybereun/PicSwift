@@ -20,7 +20,7 @@ def open_with_pillow(path: str):
     with _heif_lock:
         if not _heif_ready:
             try:
-                from pillow_heif import register_heif_opener
+                from pi_heif import register_heif_opener  # 해독 전용(GPL 인코더 없음)
                 register_heif_opener()
             except Exception:  # noqa: BLE001 - 미설치여도 다른 형식은 정상 동작
                 pass

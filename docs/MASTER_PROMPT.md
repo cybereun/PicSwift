@@ -90,3 +90,27 @@ PicSwift v1.0 코드에 다음 4가지를 추가해 v1.1.0을 만들어라. 기�
 
 공통: 버전 1.1.0, 헤드리스 테스트 추가(썸네일, IPC 왕복, 비율 계산, HEIC/AVIF 디코딩), README·가이드 갱신.
 ```
+
+---
+
+## v1.2 업그레이드 프롬프트 (v1.1 코드베이스에 이어서 적용)
+
+```text
+PicSwift v1.1 에 다음을 추가해 v1.2.0 을 만들어라. 저장소 공개를 전제로 라이선스도 정리한다.
+
+1) 일괄 처리 (batch.py) — Ctrl+Shift+B
+   - 체크박스 목록(기본 현재 폴더), 크기(그대로/긴 변 px/%), 형식(원본/JPG/PNG/WebP), 품질, 회전,
+     메타데이터(유지/GPS 제거/모두 제거), 접미사, 출력 폴더(기본 <원본>\PicSwift_출력), 이름 충돌 시 번호
+   - Pillow 순수 함수 process_one(), 백그라운드 순차 처리 + 진행률/취소 + 결과 요약
+2) EXIF (metadata.py, infopanel.py) — I
+   - 오른쪽 정보 패널(파일·촬영·GPS), 전체화면은 오버레이
+   - 저장 시 EXIF+ICC 유지(Orientation=1, 크기 태그 갱신, IFD1 썸네일 제거), GPS 제거 옵션, 원자적 저장 유지
+3) 모자이크·텍스트·화살표 — M / A / Shift+T
+   - 캔버스 주석 모드(이미지 좌표, 연속 작업, Esc 종료), 도구 막대(방식·강도·색·굵기)
+   - 순수 함수 pixelate/blur_region/fill_region/draw_arrow/draw_text, 크기 기본값은 이미지 비례
+4) 최근 폴더(recent.py) + QFileSystemWatcher 자동 갱신(디바운스, 자기 저장 2초 무시, 외부 수정 시 재로딩)
+5) 업데이트 알림(updater.py): 하루 1회 GitHub releases/latest, urllib, 실패는 조용히, 수동 확인 메뉴
+6) 라이선스: pillow-heif(x265=GPL 포함) → pi-heif, THIRD_PARTY_NOTICES.md 작성·설치파일 포함,
+   HEIC 테스트 샘플은 tests/data 에 고정
+공통: 버전 1.2.0, 각 기능 헤드리스 테스트, README·가이드 갱신, 설치파일 의존성 검사 통과.
+```
