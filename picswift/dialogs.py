@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QSpinBox, QVBoxLayout)
 
 from . import edits
+from .i18n import N_, tr
 
 PREVIEW_MAX = 1200
 
@@ -15,21 +16,21 @@ PREVIEW_MAX = 1200
 class ResizeDialog(QDialog):
     def __init__(self, img: QImage, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("크기 조정")
+        self.setWindowTitle(tr("크기 조정"))
         self._w0, self._h0 = img.width(), img.height()
         self._busy = False
 
         self.unit = QComboBox()
-        self.unit.addItems(["픽셀", "퍼센트"])
+        self.unit.addItems([tr("픽셀"), tr("퍼센트")])
         self.w = QSpinBox(maximum=100000, minimum=1, value=self._w0)
         self.h = QSpinBox(maximum=100000, minimum=1, value=self._h0)
-        self.keep = QCheckBox("가로세로 비율 유지", checked=True)
-        self.info = QLabel(f"원본: {self._w0} × {self._h0}")
+        self.keep = QCheckBox(tr("가로세로 비율 유지"), checked=True)
+        self.info = QLabel(tr("원본: {w} × {h}").format(w=self._w0, h=self._h0))
 
         form = QFormLayout()
-        form.addRow("단위", self.unit)
-        form.addRow("너비", self.w)
-        form.addRow("높이", self.h)
+        form.addRow(tr("단위"), self.unit)
+        form.addRow(tr("너비"), self.w)
+        form.addRow(tr("높이"), self.h)
         form.addRow("", self.keep)
         form.addRow("", self.info)
 
@@ -91,12 +92,12 @@ class ResizeDialog(QDialog):
 class AdjustDialog(QDialog):
     """밝기/대비/채도/선명도. 축소본으로 실시간 미리보기, 확정 시 원본에 적용."""
 
-    FIELDS = (("brightness", "밝기"), ("contrast", "대비"),
-              ("saturation", "채도"), ("sharpness", "선명도"))
+    FIELDS = (("brightness", N_("밝기")), ("contrast", N_("대비")),
+              ("saturation", N_("채도")), ("sharpness", N_("선명도")))
 
     def __init__(self, img: QImage, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("보정")
+        self.setWindowTitle(tr("보정"))
         self._small = img if max(img.width(), img.height()) <= PREVIEW_MAX else \
             img.scaled(PREVIEW_MAX, PREVIEW_MAX, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         self.preview = QLabel(alignment=Qt.AlignCenter)
@@ -110,12 +111,12 @@ class AdjustDialog(QDialog):
             s = QSlider(Qt.Horizontal, minimum=-100, maximum=100, value=0)
             val = QLabel("0", minimumWidth=36)
             s.valueChanged.connect(lambda v, lab=val: (lab.setText(str(v)), self._timer.start()))
-            grid.addWidget(QLabel(name), row, 0)
+            grid.addWidget(QLabel(tr(name)), row, 0)
             grid.addWidget(s, row, 1)
             grid.addWidget(val, row, 2)
             self.sliders[key] = s
 
-        reset = QPushButton("초기화")
+        reset = QPushButton(tr("초기화"))
         reset.clicked.connect(lambda: [s.setValue(0) for s in self.sliders.values()])
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.addButton(reset, QDialogButtonBox.ResetRole)

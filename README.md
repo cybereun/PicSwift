@@ -1,9 +1,9 @@
-# PicSwift 1.2 — 빠른 이미지 뷰어 + 간편 편집기 (Windows)
+# PicSwift 1.3 — 빠른 이미지 뷰어 + 간편 편집기 (Windows)
 
 빠르게 열고, 키보드로 휙휙 넘기고, 회전·자르기·보정까지 바로 하는 가벼운 이미지 앱.
 
 ## 가장 쉬운 설치 (권장)
-**`PicSwift_Setup_1.2.0.exe`** ([Releases](../../releases)에서 다운로드) 더블클릭 → 다음 → 설치. 끝.
+**`PicSwift_Setup_1.3.0.exe`** ([Releases](../../releases)에서 다운로드) 더블클릭 → 다음 → 설치. 끝.
 - Python 내장 — 별도 설치·터미널 필요 없음, 관리자 권한 불필요 (`%LOCALAPPDATA%\Programs\PicSwift` 에 설치)
 - 시작 메뉴 / 바탕화면 바로가기, 탐색기 우클릭 **연결 프로그램** 등록(선택)
 - 제거: **설정 → 앱 → 설치된 앱 → PicSwift → 제거** (설정까지 깨끗이 삭제)
@@ -21,7 +21,25 @@
 
 ![PicSwift](docs/screenshot.png)
 
-## v1.2 새 기능
+## v1.3 새 기능
+- **별점·색 라벨로 고르기**: Ctrl+1–5 별점, Ctrl+0 지우기, Alt+1–5 색 라벨(빨강·노랑·초록·파랑·보라), Alt+0 지우기.
+  필름스트립에 배지 표시, 상태바의 **필터**로 "★3 이상"·"빨강 라벨"만 보기, **고르기 → 고른 사진 모으기**(Ctrl+Shift+P)로
+  좋은 사진만 다른 폴더에 복사/이동. 원본 파일은 건드리지 않음 (기록은 앱 데이터 폴더에 저장)
+- **2장 나란히 비교**: `\` 편집 전후(왼쪽 원본 / 오른쪽 편집본), K 두 사진 비교(지금 사진을 왼쪽에 고정하고 ←/→ 로 오른쪽만 넘기기,
+  Shift+K 좌우 바꾸기). 확대·이동이 양쪽에 함께 적용되어 같은 부분을 비교
+- **히스토그램 · 레벨 · 커브**: 정보 패널(I) 맨 위에 RGB 히스토그램과 검정/흰색 잘림 %, **레벨·커브**(Ctrl+L)로
+  검정점·중간톤·흰점·자동 대비, 채널별 커브를 미리 보며 조정
+- **라이트 테마 / English UI**: 보기 → 테마(어둡게·밝게·시스템 따르기, 즉시 적용), 보기 → 언어(한국어·English·시스템 따르기)
+
+| 두 사진 비교 | 레벨 · 커브 |
+|---|---|
+| ![비교](docs/screenshot_compare.png) | ![커브](docs/screenshot_curves.png) |
+
+| 라이트 테마 · English | 별점 필터 |
+|---|---|
+| ![Light](docs/screenshot_light_en.png) | ![필터](docs/screenshot_filter.png) |
+
+## v1.2 기능
 - **일괄 처리** (Ctrl+Shift+B): 여러 장을 한 번에 크기 조정·형식 변환(HEIC→JPG 등)·회전·메타데이터 정리. 원본은 그대로, 결과는 `PicSwift_출력` 폴더에
 - **촬영 정보(EXIF)**: 정보 패널(I)에서 카메라·렌즈·노출·GPS 확인, 지도에서 보기. 편집 후 저장해도 촬영 정보와 색 프로필 유지, 위치 정보만 지우고 저장 가능
 - **모자이크·화살표·텍스트** (M / A / Shift+T): 개인정보 가리기, 설명 달기. 여러 번 연속 작업, 각각 실행취소 가능
@@ -58,6 +76,9 @@
 | 자르기 | C → 비율 선택·드래그 → Enter | 크기 조정 | Ctrl+R |
 | 보정 | Ctrl+B | 흑백 | G |
 | 모자이크 / 화살표 / 텍스트 | M / A / Shift+T | 일괄 처리 | Ctrl+Shift+B |
+| 별점 1–5 / 지우기 | Ctrl+1–5 / Ctrl+0 | 색 라벨 / 지우기 | Alt+1–5 / Alt+0 |
+| 편집 전후 비교 | \\ | 두 사진 비교 / 좌우 바꾸기 | K / Shift+K |
+| 레벨 · 커브 | Ctrl+L | 고른 사진 모으기 | Ctrl+Shift+P |
 | 실행취소 / 다시실행 | Ctrl+Z / Ctrl+Y | 저장 / 다른 이름 | Ctrl+S / Ctrl+Shift+S |
 | 열기 / 폴더 열기 | Ctrl+O / Ctrl+Shift+O | 휴지통 삭제 | Delete |
 | 이미지 복사 / 붙여넣기 | Ctrl+C / Ctrl+V | 탐색기에서 보기 | Ctrl+E |
@@ -71,7 +92,8 @@ PicSwift/
 ├── run_tests.bat           테스트 실행
 ├── installer/              설치파일 빌드 (build_installer.sh, PicSwift.nsi, launcher.c)
 ├── picswift/               소스 (app, window, canvas, loader, edits, dialogs, filmstrip, single,
-│                           batch, metadata, infopanel, recent, updater, utils)
+│                           batch, metadata, infopanel, recent, updater, utils,
+│                           ratings, collectdialog, tone, histogram, tonedialog, theme, i18n, i18n_en)
 ├── tests/                  헤드리스 자동 테스트
 ├── assets/                 아이콘
 └── docs/
@@ -103,4 +125,4 @@ Linux 또는 WSL에서 `installer/build_installer.sh` 실행 → `installer/out/
 
 ## 개인정보
 PicSwift 는 사진을 어디에도 업로드하지 않습니다. 네트워크 사용은 **업데이트 확인**(GitHub 에 최신 버전 번호만 조회, 하루 1회, 끌 수 있음)과
-사용자가 직접 누른 **지도에서 보기** 링크뿐입니다.
+사용자가 직접 누른 **지도에서 보기** 링크뿐입니다. 별점·라벨 기록은 내 PC(`%LOCALAPPDATA%\PicSwift`)에만 저장됩니다.

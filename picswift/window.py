@@ -4,21 +4,23 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import QByteArray, QFileSystemWatcher, QSettings, Qt, QTimer, QUrl
-from PySide6.QtGui import (QAction, QColor, QDesktopServices, QGuiApplication, QImage, QImageWriter,
+from PySide6.QtCore import QByteArray, QFileSystemWatcher, Qt, QTimer, QUrl
+from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QGuiApplication, QImage, QImageWriter,
                            QKeySequence, QPainter)
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFileDialog, QInputDialog, QLabel,
-                               QMainWindow, QMenu, QMessageBox, QToolBar, QToolButton, QVBoxLayout, QWidget)
+                               QApplication, QHBoxLayout, QMainWindow, QMenu, QMessageBox, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from . import REPO, __version__, edits, recent
+from . import REPO, __version__, edits, i18n, ratings, recent, theme, tone
+from .i18n import N_, tr
 from .canvas import ImageCanvas
 from .edits import EditSession
 from .filmstrip import Filmstrip
 from .infopanel import InfoPanel
 from . import metadata
 from .loader import ImageLoader
+from .ratings import EMPTY, LABEL_COLOR, LABELS, Mark
 from .utils import (READ_EXTS, WRITE_FORMATS, format_for_path, human_size, is_image,
-                    list_images, natural_key, reveal_in_explorer)
+                    list_images, natural_key, open_settings, reveal_in_explorer)
 
 APP = "PicSwift"
 SLIDESHOW_MS = 3000
@@ -27,10 +29,10 @@ SELF_SAVE_IGNORE_S = 2.0     # 내가 저장해서 생긴 변경은 무시 (저�
 UPDATE_DELAY_MS = 5000
 UPDATE_INTERVAL_S = 24 * 3600
 # 자르기 비율: (표시 이름, 가로/세로). "원본" 은 현재 이미지 비율로 계산
-MOSAIC_STYLES = ["모자이크", "흐리게", "검정으로 가리기"]
-STRENGTHS = [("약하게", 0.5), ("보통", 1.0), ("강하게", 2.0)]       # 모자이크 블록/흐림 강도 배율
-SIZES = [("작게", 0.6), ("보통", 1.0), ("크게", 1.6), ("아주 크게", 2.5)]  # 선 굵기·글자 크기 배율
-CROP_RATIOS = [("자유", None), ("원본 비율", "orig"), ("1:1", 1.0), ("4:3", 4 / 3), ("3:4", 3 / 4),
+MOSAIC_STYLES = [N_("모자이크"), N_("흐리게"), N_("검정으로 가리기")]
+STRENGTHS = [(N_("약하게"), 0.5), (N_("보통"), 1.0), (N_("강하게"), 2.0)]       # 모자이크 블록/흐림 강도 배율
+SIZES = [(N_("작게"), 0.6), (N_("보통"), 1.0), (N_("크게"), 1.6), (N_("아주 크게"), 2.5)]  # 선 굵기·글자 크기 배율
+CROP_RATIOS = [(N_("자유"), None), (N_("원본 비율"), "orig"), ("1:1", 1.0), ("4:3", 4 / 3), ("3:4", 3 / 4),
                ("3:2", 3 / 2), ("2:3", 2 / 3), ("16:9", 16 / 9), ("9:16", 9 / 16)]
 ANIMATED_EXTS = {".gif", ".webp"}
 
@@ -39,22 +41,36 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         # PICSWIFT_SETTINGS=<파일> 이면 그 INI 파일 사용 (테스트가 실제 사용자 설정/레지스트리를 건드리지 않게)
-        ini = os.environ.get("PICSWIFT_SETTINGS")
-        self.settings = QSettings(ini, QSettings.IniFormat) if ini else QSettings(APP, APP)
+        self.settings = open_settings()
         self._files: list[str] = []
         self.index = -1
         self.session: EditSession | None = None
         self._direction = 1
         self._load_started = 0.0
 
+        self._all_files: list[str] = []      # 폴더 전체 (필터 전)
+        self.filter = "all"
+        self.marks = self._open_mark_store()
+        self.compare_mode = ""                # "" | "before" (편집 전후) | "pin" (두 사진)
+        self._pin: tuple[str, QImage] | None = None
+        self._syncing = False
+
         self.canvas = ImageCanvas(self)
+        self.compare_canvas = ImageCanvas(self)   # 비교 보기 왼쪽(기준). 오른쪽은 self.canvas
+        self.compare_canvas.hide()
+        self.compare_canvas.setFocusPolicy(Qt.ClickFocus)
         self.filmstrip = Filmstrip(self)
         self.filmstrip.activated.connect(self._on_strip_clicked)
         central = QWidget(self)
         lay = QVBoxLayout(central)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addWidget(self.canvas, 1)
+        row = QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(2)
+        row.addWidget(self.compare_canvas, 1)
+        row.addWidget(self.canvas, 1)
+        lay.addLayout(row, 1)
         lay.addWidget(self.filmstrip)
         self.setCentralWidget(central)
         self.info_panel = InfoPanel(self)
@@ -69,6 +85,8 @@ class MainWindow(QMainWindow):
         self.canvas.cropFinished.connect(lambda r: self._edit(edits.crop, r))
         self.canvas.doubleClicked.connect(self.toggle_fullscreen)
         self.canvas.cropModeChanged.connect(self._on_crop_mode)
+        self.canvas.viewChanged.connect(lambda: self._sync_view(self.canvas, self.compare_canvas))
+        self.compare_canvas.viewChanged.connect(lambda: self._sync_view(self.compare_canvas, self.canvas))
 
         self.slideshow = QTimer(self, interval=SLIDESHOW_MS)
         self.slideshow.timeout.connect(lambda: self.step(1, wrap=True))
@@ -118,116 +136,188 @@ class MainWindow(QMainWindow):
 
     def _build_actions(self) -> None:
         A = self._act
-        self.a_open = A("열기…", self.open_dialog, ["Ctrl+O"])
-        self.a_open_dir = A("폴더 열기…", self.open_folder_dialog, ["Ctrl+Shift+O"])
-        self.a_save = A("저장", self.save, ["Ctrl+S"])
-        self.a_save_as = A("다른 이름으로 저장…", self.save_as, ["Ctrl+Shift+S"])
-        self.a_delete = A("휴지통으로 삭제", self.delete_current, ["Del"])
-        self.a_reveal = A("탐색기에서 보기", self.reveal, ["Ctrl+E"])
-        self.a_copy_path = A("경로 복사", self.copy_path, ["Ctrl+Shift+C"])
-        self.a_copy = A("이미지 복사", self.copy_image, ["Ctrl+C"])
-        self.a_paste = A("붙여넣기", self.paste_image, ["Ctrl+V"])
-        self.a_quit = A("끝내기", self.close, ["Alt+F4"])
-        self.a_batch = A("일괄 처리…", self.batch_dialog, ["Ctrl+Shift+B"],
-                         tip="여러 장 크기 조정·형식 변환·회전")
-        self.a_keep_meta = A("저장 시 촬영 정보(EXIF) 유지", lambda: self._save_flag("keep_meta", self.a_keep_meta))
+        self.a_open = A(tr("열기…"), self.open_dialog, ["Ctrl+O"])
+        self.a_open_dir = A(tr("폴더 열기…"), self.open_folder_dialog, ["Ctrl+Shift+O"])
+        self.a_save = A(tr("저장"), self.save, ["Ctrl+S"])
+        self.a_save_as = A(tr("다른 이름으로 저장…"), self.save_as, ["Ctrl+Shift+S"])
+        self.a_delete = A(tr("휴지통으로 삭제"), self.delete_current, ["Del"])
+        self.a_reveal = A(tr("탐색기에서 보기"), self.reveal, ["Ctrl+E"])
+        self.a_copy_path = A(tr("경로 복사"), self.copy_path, ["Ctrl+Shift+C"])
+        self.a_copy = A(tr("이미지 복사"), self.copy_image, ["Ctrl+C"])
+        self.a_paste = A(tr("붙여넣기"), self.paste_image, ["Ctrl+V"])
+        self.a_quit = A(tr("끝내기"), self.close, ["Alt+F4"])
+        self.a_batch = A(tr("일괄 처리…"), self.batch_dialog, ["Ctrl+Shift+B"],
+                         tip=tr("여러 장 크기 조정·형식 변환·회전"))
+        self.a_keep_meta = A(tr("저장 시 촬영 정보(EXIF) 유지"), lambda: self._save_flag("keep_meta", self.a_keep_meta))
         self.a_keep_meta.setCheckable(True)
-        self.a_strip_gps = A("저장 시 위치 정보(GPS) 제거", lambda: self._save_flag("strip_gps", self.a_strip_gps))
+        self.a_strip_gps = A(tr("저장 시 위치 정보(GPS) 제거"), lambda: self._save_flag("strip_gps", self.a_strip_gps))
         self.a_strip_gps.setCheckable(True)
 
-        self.a_next = A("다음 ▶", lambda: self.step(1), ["Right", "Space", "PgDown"])
-        self.a_prev = A("◀ 이전", lambda: self.step(-1), ["Left", "Backspace", "PgUp"])
-        self.a_first = A("처음", lambda: self.go(0), ["Home"])
-        self.a_last = A("마지막", lambda: self.go(len(self.files) - 1), ["End"])
-        self.a_slide = A("슬라이드쇼", self.toggle_slideshow, ["F5"])
+        self.a_next = A(tr("다음 ▶"), lambda: self.step(1), ["Right", "Space", "PgDown"])
+        self.a_prev = A(tr("◀ 이전"), lambda: self.step(-1), ["Left", "Backspace", "PgUp"])
+        self.a_first = A(tr("처음"), lambda: self.go(0), ["Home"])
+        self.a_last = A(tr("마지막"), lambda: self.go(len(self.files) - 1), ["End"])
+        self.a_slide = A(tr("슬라이드쇼"), self.toggle_slideshow, ["F5"])
         self.a_slide.setCheckable(True)
 
-        self.a_fit = A("화면 맞춤", self.canvas.fit, ["0", "F"])
-        self.a_100 = A("실제 크기", self.canvas.actual_size, ["1"])
-        self.a_zin = A("확대", self.canvas.zoom_in, ["+", "=", "Ctrl+="])
-        self.a_zout = A("축소", self.canvas.zoom_out, ["-", "Ctrl+-"])
-        self.a_full = A("전체 화면", self.toggle_fullscreen, ["F11", "Return", "Enter"])
-        self.a_esc = A("나가기", self.escape, ["Esc"])
-        self.a_info = A("정보 패널", self.toggle_info, ["I"])
+        self.a_fit = A(tr("화면 맞춤"), self.canvas.fit, ["0", "F"])
+        self.a_100 = A(tr("실제 크기"), self.canvas.actual_size, ["1"])
+        self.a_zin = A(tr("확대"), self.canvas.zoom_in, ["+", "=", "Ctrl+="])
+        self.a_zout = A(tr("축소"), self.canvas.zoom_out, ["-", "Ctrl+-"])
+        self.a_full = A(tr("전체 화면"), self.toggle_fullscreen, ["F11", "Return", "Enter"])
+        self.a_esc = A(tr("나가기"), self.escape, ["Esc"])
+        self.a_info = A(tr("정보 패널"), self.toggle_info, ["I"])
         self.a_info.setCheckable(True)
-        self.a_strip = A("필름스트립", self.toggle_filmstrip, ["T"])
+        self.a_strip = A(tr("필름스트립"), self.toggle_filmstrip, ["T"])
         self.a_strip.setCheckable(True)
 
-        self.a_undo = A("실행 취소", self.undo, ["Ctrl+Z"])
-        self.a_redo = A("다시 실행", self.redo, ["Ctrl+Y", "Ctrl+Shift+Z"])
-        self.a_rot_r = A("⟳ 오른쪽 회전", lambda: self._edit(edits.rotate, 90), ["R"])
-        self.a_rot_l = A("⟲ 왼쪽 회전", lambda: self._edit(edits.rotate, -90), ["L"])
-        self.a_flip_h = A("⇆ 좌우 반전", lambda: self._edit(edits.flip, True), ["H"])
-        self.a_flip_v = A("⇅ 상하 반전", lambda: self._edit(edits.flip, False), ["V"])
-        self.a_crop = A("✂ 자르기", self.toggle_crop, ["C"])
-        self.a_mosaic = A("▦ 모자이크", lambda: self.toggle_tool("mosaic"), ["M"], tip="모자이크·흐림으로 가리기")
-        self.a_arrow = A("➚ 화살표", lambda: self.toggle_tool("arrow"), ["A"])
-        self.a_text = A("T 텍스트", lambda: self.toggle_tool("text"), ["Shift+T"])
+        self.a_undo = A(tr("실행 취소"), self.undo, ["Ctrl+Z"])
+        self.a_redo = A(tr("다시 실행"), self.redo, ["Ctrl+Y", "Ctrl+Shift+Z"])
+        self.a_rot_r = A(tr("⟳ 오른쪽 회전"), lambda: self._edit(edits.rotate, 90), ["R"])
+        self.a_rot_l = A(tr("⟲ 왼쪽 회전"), lambda: self._edit(edits.rotate, -90), ["L"])
+        self.a_flip_h = A(tr("⇆ 좌우 반전"), lambda: self._edit(edits.flip, True), ["H"])
+        self.a_flip_v = A(tr("⇅ 상하 반전"), lambda: self._edit(edits.flip, False), ["V"])
+        self.a_crop = A(tr("✂ 자르기"), self.toggle_crop, ["C"])
+        self.a_mosaic = A(tr("▦ 모자이크"), lambda: self.toggle_tool("mosaic"), ["M"], tip=tr("모자이크·흐림으로 가리기"))
+        self.a_arrow = A(tr("➚ 화살표"), lambda: self.toggle_tool("arrow"), ["A"])
+        self.a_text = A(tr("T 텍스트"), lambda: self.toggle_tool("text"), ["Shift+T"])
         for a in (self.a_mosaic, self.a_arrow, self.a_text):
             a.setCheckable(True)
-        self.a_crop_ok = A("✔ 적용", self.canvas.commit_crop, tip="자르기 적용 (Enter)")
-        self.a_crop_cancel = A("✖ 취소", lambda: self.canvas.set_crop_mode(False), tip="자르기 취소 (Esc)")
-        self.a_resize = A("크기 조정…", self.resize_dialog, ["Ctrl+R"])
-        self.a_adjust = A("보정…", self.adjust_dialog, ["Ctrl+B"])
-        self.a_gray = A("흑백", lambda: self._edit(edits.grayscale, keep_view=True), ["G"])
-        self.a_blur = A("흐리게", lambda: self._edit(edits.blur, 2.0, keep_view=True))
-        self.a_sharp = A("선명하게", lambda: self._edit(edits.sharpen, keep_view=True))
-        self.a_about = A("PicSwift 정보", self.about, ["F1"])
-        self.a_check_update = A("업데이트 확인…", lambda: self.updater.check(manual=True))
-        self.a_auto_update = A("시작할 때 자동으로 확인 (하루 1회)",
+        self.a_crop_ok = A(tr("✔ 적용"), self.canvas.commit_crop, tip=tr("자르기 적용 (Enter)"))
+        self.a_crop_cancel = A(tr("✖ 취소"), lambda: self.canvas.set_crop_mode(False), tip=tr("자르기 취소 (Esc)"))
+        self.a_resize = A(tr("크기 조정…"), self.resize_dialog, ["Ctrl+R"])
+        self.a_adjust = A(tr("보정…"), self.adjust_dialog, ["Ctrl+B"])
+        self.a_gray = A(tr("흑백"), lambda: self._edit(edits.grayscale, keep_view=True), ["G"])
+        self.a_blur = A(tr("흐리게"), lambda: self._edit(edits.blur, 2.0, keep_view=True))
+        self.a_sharp = A(tr("선명하게"), lambda: self._edit(edits.sharpen, keep_view=True))
+        self.a_about = A(tr("PicSwift 정보"), self.about, ["F1"])
+        self.a_check_update = A(tr("업데이트 확인…"), lambda: self.updater.check(manual=True))
+        self.a_auto_update = A(tr("시작할 때 자동으로 확인 (하루 1회)"),
                                lambda: self._save_flag("auto_update", self.a_auto_update))
         self.a_auto_update.setCheckable(True)
 
+        # ---- 고르기: 별점·색 라벨·필터·모으기 (v1.3)
+        self.rating_actions = [A(tr("별점 지우기"), lambda: self.set_rating(0), ["Ctrl+0"])]
+        for n in range(1, 6):
+            self.rating_actions.append(A("★" * n + "☆" * (5 - n), lambda _=False, n=n: self.set_rating(n),
+                                         [f"Ctrl+{n}"], tip=tr("별점 {n}").format(n=n)))
+        self.label_actions = [A(tr("라벨 지우기"), lambda: self.set_label(""), ["Alt+0"])]
+        for i, (key, name, _color) in enumerate(LABELS, start=1):
+            self.label_actions.append(A(tr(name), lambda _=False, k=key: self.set_label(k), [f"Alt+{i}"]))
+            self.label_actions[-1].setIcon(self._dot_icon(LABEL_COLOR[key]))
+        self.filter_group = QActionGroup(self)
+        self.filter_actions: dict[str, QAction] = {}
+        for flt in ratings.FILTERS:
+            a = QAction(ratings.filter_name(flt), self, checkable=True)
+            a.triggered.connect(lambda _=False, f=flt: self.set_filter(f))
+            self.filter_group.addAction(a)
+            self.filter_actions[flt] = a
+        self.filter_actions["all"].setChecked(True)
+        self.a_collect = A(tr("고른 사진 모으기…"), self.collect_dialog, ["Ctrl+Shift+P"],
+                           tip=tr("별점·라벨로 고른 사진을 한 폴더에 복사/이동"))
+
+        # ---- 비교 보기 (v1.3)
+        self.a_compare_before = A(tr("편집 전후 비교"), lambda: self.toggle_compare("before"), ["\\"],
+                                  tip=tr("왼쪽 = 원본, 오른쪽 = 편집 후"))
+        self.a_compare_pin = A(tr("두 사진 비교"), lambda: self.toggle_compare("pin"), ["K"],
+                               tip=tr("지금 사진을 왼쪽에 고정하고 ←/→ 로 오른쪽 사진을 넘기며 비교"))
+        for a in (self.a_compare_before, self.a_compare_pin):
+            a.setCheckable(True)
+        self.a_compare_swap = A(tr("⇄ 좌우 바꾸기"), self.swap_compare, ["Shift+K"])
+        self.a_compare_sync = A(tr("확대·이동 함께"), self._on_sync_toggled)
+        self.a_compare_sync.setCheckable(True)
+        self.a_compare_close = A(tr("✖ 비교 끝내기"), lambda: self.toggle_compare(""))
+
+        # ---- 색 (v1.3)
+        self.a_tone = A(tr("레벨 · 커브…"), self.tone_dialog, ["Ctrl+L"], tip=tr("히스토그램을 보며 밝기·대비·색 조정"))
+
+        # ---- 테마 · 언어 (v1.3)
+        self.theme_group = QActionGroup(self)
+        self.theme_actions: dict[str, QAction] = {}
+        for key, name in (("system", N_("시스템 설정 따르기")), ("dark", N_("어둡게")), ("light", N_("밝게"))):
+            a = QAction(tr(name), self, checkable=True)
+            a.triggered.connect(lambda _=False, k=key: self.set_theme(k))
+            self.theme_group.addAction(a)
+            self.theme_actions[key] = a
+        self.lang_group = QActionGroup(self)
+        self.lang_actions: dict[str, QAction] = {}
+        for key, name in (("auto", N_("시스템 설정 따르기")), ("ko", "한국어"), ("en", "English")):
+            a = QAction(tr(name) if key == "auto" else name, self, checkable=True)
+            a.triggered.connect(lambda _=False, k=key: self.set_language(k))
+            self.lang_group.addAction(a)
+            self.lang_actions[key] = a
+
         self.edit_actions = [self.a_rot_r, self.a_rot_l, self.a_flip_h, self.a_flip_v, self.a_crop,
                              self.a_resize, self.a_adjust, self.a_gray, self.a_blur, self.a_sharp,
-                             self.a_mosaic, self.a_arrow, self.a_text, self.a_save_as, self.a_copy, self.a_fit, self.a_100, self.a_zin, self.a_zout]
+                             self.a_mosaic, self.a_arrow, self.a_text, self.a_tone, self.a_save_as, self.a_copy, self.a_fit, self.a_100, self.a_zin, self.a_zout]
 
     def _build_ui(self) -> None:
         mb = self.menuBar()
         groups = {
-            "파일(&F)": [self.a_open, self.a_open_dir, None, self.a_batch, None, self.a_save, self.a_save_as, None,
+            N_("파일(&F)"): [self.a_open, self.a_open_dir, None, self.a_batch, None, self.a_save, self.a_save_as, None,
                        self.a_copy, self.a_paste, self.a_copy_path, self.a_reveal, None,
                        self.a_keep_meta, self.a_strip_gps, None,
                        self.a_delete, None, self.a_quit],
-            "보기(&V)": [self.a_prev, self.a_next, self.a_first, self.a_last, None, self.a_fit,
-                       self.a_100, self.a_zin, self.a_zout, None, self.a_full, self.a_slide, self.a_info, self.a_strip],
-            "편집(&E)": [self.a_undo, self.a_redo, None, self.a_rot_l, self.a_rot_r, self.a_flip_h,
-                       self.a_flip_v, None, self.a_crop, self.a_resize, None, self.a_adjust,
+            N_("보기(&V)"): [self.a_prev, self.a_next, self.a_first, self.a_last, None, self.a_fit,
+                       self.a_100, self.a_zin, self.a_zout, None, self.a_compare_before, self.a_compare_pin,
+                       self.a_compare_swap, None, self.a_full, self.a_slide, self.a_info, self.a_strip],
+            N_("편집(&E)"): [self.a_undo, self.a_redo, None, self.a_rot_l, self.a_rot_r, self.a_flip_h,
+                       self.a_flip_v, None, self.a_crop, self.a_resize, None, self.a_adjust, self.a_tone,
                        self.a_gray, self.a_blur, self.a_sharp, None,
                        self.a_mosaic, self.a_arrow, self.a_text],
-            "도움말(&H)": [self.a_check_update, self.a_auto_update, None, self.a_about],
+            N_("고르기(&P)"): [*self.rating_actions[1:], self.rating_actions[0], None,
+                         *self.label_actions[1:], self.label_actions[0], None, self.a_collect],
+            N_("도움말(&H)"): [self.a_check_update, self.a_auto_update, None, self.a_about],
         }
         for title, acts in groups.items():
-            m = mb.addMenu(title)
+            m = mb.addMenu(tr(title))
             for a in acts:
                 m.addSeparator() if a is None else m.addAction(a)
-            if title.startswith("파일"):
-                self.recent_menu = QMenu("최근 항목", m)
+            if title == N_("보기(&V)"):
+                m.addSeparator()
+                for name, group in ((N_("테마"), self.theme_actions), (N_("언어 (Language)"), self.lang_actions)):
+                    sub = m.addMenu(tr(name))
+                    sub.addActions(list(group.values()))
+            if title == N_("고르기(&P)"):
+                self.filter_menu = QMenu(tr("필터"), m)
+                self.filter_menu.addActions(list(self.filter_actions.values()))
+                m.insertMenu(self.a_collect, self.filter_menu)
+            if title == N_("파일(&F)"):
+                self.recent_menu = QMenu(tr("최근 항목"), m)
                 items = m.actions()
                 after = items[items.index(self.a_open_dir) + 1]
                 m.insertMenu(after, self.recent_menu)       # "폴더 열기" 바로 아래
                 self.recent_menu.aboutToShow.connect(self._build_recent_menu)
 
-        tb = QToolBar("도구", self)
+        tb = QToolBar(tr("도구"), self)
         tb.setObjectName("main_toolbar")
         tb.setMovable(False)
         tb.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        for a in (self.a_open, None, self.a_prev, self.a_next, None, self.a_fit, None,
+        self.compare_menu = QMenu(self)
+        self.compare_menu.addActions([self.a_compare_before, self.a_compare_pin])
+        self.a_compare_btn = QAction(tr("◫ 비교"), self)
+        self.a_compare_btn.setToolTip(tr("2장 나란히 비교 (\\ 편집 전후, K 두 사진)"))
+        self.a_compare_btn.setMenu(self.compare_menu)
+        self.a_compare_btn.triggered.connect(self._compare_button)
+        for a in (self.a_open, None, self.a_prev, self.a_next, None, self.a_fit, self.a_compare_btn, None,
                   self.a_rot_l, self.a_rot_r, self.a_crop, self.a_adjust, None,
                   self.a_mosaic, self.a_arrow, self.a_text, None,
                   self.a_undo, self.a_redo, None, self.a_save, self.a_save_as, self.a_delete):
             tb.addSeparator() if a is None else tb.addAction(a)
         self.addToolBar(tb)
         self.toolbar = tb
+        btn = tb.widgetForAction(self.a_compare_btn)
+        if isinstance(btn, QToolButton):
+            btn.setPopupMode(QToolButton.MenuButtonPopup)
 
         # 자르기 모드에서만 보이는 도구: 비율 선택 + 적용/취소
-        ctb = QToolBar("자르기", self)
+        ctb = QToolBar(tr("자르기"), self)
         ctb.setObjectName("crop_toolbar")
         ctb.setMovable(False)
         ctb.setToolButtonStyle(Qt.ToolButtonTextOnly)
-        ctb.addWidget(QLabel("  자르기 비율 "))
+        ctb.addWidget(QLabel(tr("  자르기 비율 ")))
         self.ratio_box = QComboBox()
-        self.ratio_box.addItems([name for name, _ in CROP_RATIOS])
+        self.ratio_box.addItems([tr(name) for name, _ in CROP_RATIOS])
         self.ratio_box.setFocusPolicy(Qt.NoFocus)
         self.ratio_box.currentIndexChanged.connect(self._on_ratio_changed)
         ctb.addWidget(self.ratio_box)
@@ -239,28 +329,67 @@ class MainWindow(QMainWindow):
         ctb.hide()
         self.crop_toolbar = ctb
         self._build_tool_toolbar()
+        self._build_compare_toolbar()
 
         self.st_left, self.st_right = QLabel(), QLabel()
+        self.st_mark = QLabel()
+        self.filter_box = QComboBox()
+        for flt in ratings.FILTERS:
+            self.filter_box.addItem(ratings.filter_name(flt), flt)
+        self.filter_box.setFocusPolicy(Qt.NoFocus)
+        self.filter_box.setToolTip(tr("필터: 별점·라벨로 보이는 사진 거르기"))
+        self.filter_box.currentIndexChanged.connect(lambda i: self.set_filter(self.filter_box.itemData(i)))
         self.statusBar().addWidget(self.st_left, 1)
+        self.statusBar().addPermanentWidget(self.st_mark)
+        self.statusBar().addPermanentWidget(self.filter_box)
         self.statusBar().addPermanentWidget(self.st_right)
+
+    def _build_compare_toolbar(self) -> None:
+        t = QToolBar(tr("비교"), self)
+        t.setObjectName("compare_toolbar")
+        t.setMovable(False)
+        t.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.compare_label = QLabel()
+        t.addWidget(self.compare_label)
+        t.addSeparator()
+        t.addAction(self.a_compare_swap)
+        t.addAction(self.a_compare_sync)
+        t.addSeparator()
+        t.addAction(self.a_compare_close)
+        self.addToolBar(t)
+        t.hide()
+        self.compare_toolbar = t
+
+    @staticmethod
+    def _dot_icon(color: str):
+        from PySide6.QtGui import QIcon, QPixmap
+        pm = QPixmap(14, 14)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setBrush(QColor(color))
+        p.setPen(QColor(0, 0, 0, 90))
+        p.drawEllipse(1, 1, 12, 12)
+        p.end()
+        return QIcon(pm)
 
     def _build_tool_toolbar(self) -> None:
         """주석 도구 옵션: 도구가 켜졌을 때만 보이고, 도구에 맞는 항목만 표시."""
-        t = QToolBar("주석", self)
+        t = QToolBar(tr("주석"), self)
         t.setObjectName("tool_toolbar")
         t.setMovable(False)
         t.setToolButtonStyle(Qt.ToolButtonTextOnly)
         self.tool_label = QLabel()
         t.addWidget(self.tool_label)
         self.mosaic_style = QComboBox()
-        self.mosaic_style.addItems(MOSAIC_STYLES)
+        self.mosaic_style.addItems([tr(n) for n in MOSAIC_STYLES])
         self.strength = QComboBox()
-        self.strength.addItems([n for n, _ in STRENGTHS])
+        self.strength.addItems([tr(n) for n, _ in STRENGTHS])
         self.size_box = QComboBox()
-        self.size_box.addItems([n for n, _ in SIZES])
+        self.size_box.addItems([tr(n) for n, _ in SIZES])
         self.color_btn = QToolButton()
         self.color_btn.clicked.connect(self._choose_color)
-        self.text_box = QCheckBox("배경 상자")
+        self.text_box = QCheckBox(tr("배경 상자"))
         st = self.settings.value
         self.mosaic_style.setCurrentIndex(int(st("tool/mosaic_style", 0)))
         self.strength.setCurrentIndex(int(st("tool/strength", 1)))
@@ -269,8 +398,8 @@ class MainWindow(QMainWindow):
         self.tool_color = QColor(str(st("tool/color", "#ff3b30")))
         self._update_color_btn()
         self._tool_widgets = {}
-        for key, label, w in (("style", "방식", self.mosaic_style), ("strength", "강도", self.strength),
-                              ("color", "색", self.color_btn), ("size", "크기", self.size_box),
+        for key, label, w in (("style", tr("방식"), self.mosaic_style), ("strength", tr("강도"), self.strength),
+                              ("color", tr("색"), self.color_btn), ("size", tr("크기"), self.size_box),
                               ("box", "", self.text_box)):
             w.setFocusPolicy(Qt.NoFocus)
             acts = []
@@ -282,7 +411,7 @@ class MainWindow(QMainWindow):
             w.currentIndexChanged.connect(lambda _i: self._save_tool_settings())
         self.text_box.toggled.connect(lambda _b: self._save_tool_settings())
         t.addSeparator()
-        t.addAction(self._act("✔ 끝내기", lambda: self.canvas.set_tool(""), tip="도구 끝내기 (Esc)"))
+        t.addAction(self._act(tr("✔ 끝내기"), lambda: self.canvas.set_tool(""), tip=tr("도구 끝내기 (Esc)")))
         self.addToolBar(t)
         t.hide()
         self.tool_toolbar = t
@@ -306,6 +435,11 @@ class MainWindow(QMainWindow):
         show_strip = str(self.settings.value("filmstrip", "true")).lower() == "true"
         self.a_strip.setChecked(show_strip)
         self.filmstrip.setVisible(show_strip)
+        self.a_compare_sync.setChecked(self._flag("compare_sync", True))
+        name = str(self.settings.value("theme", "dark"))
+        self.theme_actions.get(name, self.theme_actions["dark"]).setChecked(True)
+        lang = str(self.settings.value("language", "auto"))
+        self.lang_actions.get(lang, self.lang_actions["auto"]).setChecked(True)
         idx = int(self.settings.value("crop_ratio", 0))
         self.ratio_box.setCurrentIndex(idx if 0 <= idx < len(CROP_RATIOS) else 0)
         self._on_ratio_changed(self.ratio_box.currentIndex())
@@ -315,22 +449,25 @@ class MainWindow(QMainWindow):
         path = os.path.abspath(path)
         if not self._confirm_discard():
             return
+        self._reset_filter()
         if os.path.isdir(path):
-            self.files = list_images(path)
+            self._set_listing(list_images(path))
             self.settings.setValue("last_dir", path)
             recent.add(self.settings, path)
             self._watch_folder(path)
             if not self.files:
-                self._show_empty("이 폴더에는 이미지가 없습니다")
+                self._show_empty(tr("이 폴더에는 이미지가 없습니다"))
                 return
             self._load_index(0)
             return
         if not os.path.isfile(path):
-            self._show_empty(f"파일을 찾을 수 없습니다:\n{path}")
+            self._all_files = []
+            self._show_empty(tr("파일을 찾을 수 없습니다:\n{path}").format(path=path))
             return
         self.settings.setValue("last_dir", os.path.dirname(path))
         recent.add(self.settings, path)
         self._watch_folder(os.path.dirname(path))
+        self._all_files = [path]
         self.files, self.index = [path], 0
         self._load_index(0)  # 첫 이미지 먼저 표시
         QTimer.singleShot(0, lambda: self._scan_folder(path))  # 그 다음 폴더 스캔
@@ -346,19 +483,21 @@ class MainWindow(QMainWindow):
             files.append(current)
             files.sort(key=lambda p: natural_key(os.path.basename(p)))
             self.files, self.index = files, files.index(current)
+        self._all_files = list(self.files)
+        self.filmstrip.set_marks(self.marks.get_many(self.files))
         self.filmstrip.set_current(self.index)
         self._prefetch()
         self._update_status()
 
     def open_dialog(self) -> None:
         pattern = " ".join(f"*{e}" for e in sorted(READ_EXTS))
-        path, _ = QFileDialog.getOpenFileName(self, "이미지 열기", self._last_dir(),
-                                              f"이미지 ({pattern});;모든 파일 (*)")
+        path, _ = QFileDialog.getOpenFileName(self, tr("이미지 열기"), self._last_dir(),
+                                              tr("이미지 ({pattern});;모든 파일 (*)").format(pattern=pattern))
         if path:
             self.open_path(path)
 
     def open_folder_dialog(self) -> None:
-        path = QFileDialog.getExistingDirectory(self, "폴더 열기", self._last_dir())
+        path = QFileDialog.getExistingDirectory(self, tr("폴더 열기"), self._last_dir())
         if path:
             self.open_path(path)
 
@@ -373,7 +512,7 @@ class MainWindow(QMainWindow):
         if wrap:
             i %= n
         elif not 0 <= i < n:
-            self.statusBar().showMessage("마지막 이미지입니다" if delta > 0 else "첫 이미지입니다", 1500)
+            self.statusBar().showMessage(tr("마지막 이미지입니다") if delta > 0 else tr("첫 이미지입니다"), 1500)
             return
         self._direction = 1 if delta > 0 else -1
         self.go(i)
@@ -392,7 +531,7 @@ class MainWindow(QMainWindow):
         self.filmstrip.set_current(i)
         self.session = None
         self._load_started = time.perf_counter()
-        self.st_left.setText(f"불러오는 중… {os.path.basename(self.files[i])}")
+        self.st_left.setText(tr("불러오는 중… {name}").format(name=os.path.basename(self.files[i])))
         self.loader.request(self.files[i])
 
     def _on_loaded(self, path: str, img: QImage, err: str) -> None:
@@ -400,7 +539,7 @@ class MainWindow(QMainWindow):
             return
         if img.isNull():
             self.session = None
-            self.canvas.clear(f"이미지를 열 수 없습니다\n{os.path.basename(path)}\n\n{err}")
+            self.canvas.clear(tr("이미지를 열 수 없습니다\n{name}\n\n{err}").format(name=os.path.basename(path), err=err))
         else:
             self.session = EditSession(path, img)
             self.canvas.set_image(img)
@@ -414,6 +553,7 @@ class MainWindow(QMainWindow):
         self._update_status()
         self._update_actions()
         self._refresh_info()
+        self._update_compare()
         self._prefetch()
 
     def _prefetch(self) -> None:
@@ -424,6 +564,8 @@ class MainWindow(QMainWindow):
         self.loader.prefetch([self.files[j] for j in order if 0 <= j < n and j != i])
 
     def _show_empty(self, msg: str) -> None:
+        if self.compare_mode:
+            self.toggle_compare("")
         self.files, self.index, self.session = [], -1, None
         self.canvas.clear(msg)
         self._update_title()
@@ -435,12 +577,12 @@ class MainWindow(QMainWindow):
         if not self.session:
             return
         if self.canvas.is_animated():
-            self.statusBar().showMessage("애니메이션은 현재 프레임 기준 정지 이미지로 편집됩니다", 3000)
+            self.statusBar().showMessage(tr("애니메이션은 현재 프레임 기준 정지 이미지로 편집됩니다"), 3000)
         QGuiApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             img = self.session.apply(fn, *args)
         except Exception as e:  # noqa: BLE001
-            QMessageBox.warning(self, APP, f"편집 실패: {e}")
+            QMessageBox.warning(self, APP, tr("편집 실패: {err}").format(err=e))
             return
         finally:
             QGuiApplication.restoreOverrideCursor()
@@ -448,6 +590,7 @@ class MainWindow(QMainWindow):
         self._after_edit()
 
     def _after_edit(self) -> None:
+        self._update_compare()
         self._refresh_info()
         self._update_title()
         self._update_status()
@@ -502,7 +645,7 @@ class MainWindow(QMainWindow):
         if not path or fmt not in writable or fmt == "GIF":
             # HEIC/AVIF/GIF 등은 원본을 덮지 않고 다른 이름으로 저장으로 유도
             return self.save_as()
-        if QMessageBox.question(self, APP, f"원본 파일을 덮어쓸까요?\n{os.path.basename(path)}",
+        if QMessageBox.question(self, APP, tr("원본 파일을 덮어쓸까요?\n{name}").format(name=os.path.basename(path)),
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return False
         return self._write(path, fmt)
@@ -518,7 +661,7 @@ class MainWindow(QMainWindow):
         filters = list(WRITE_FORMATS)
         selected = next((f for f, (e, _) in WRITE_FORMATS.items()
                          if format_for_path(cur) == format_for_path("x" + e)), filters[1])
-        path, chosen = QFileDialog.getSaveFileName(self, "다른 이름으로 저장", f"{base}_편집{ext}",
+        path, chosen = QFileDialog.getSaveFileName(self, tr("다른 이름으로 저장"), base + tr("_편집") + ext,
                                                    ";;".join(filters), selected)
         if not path:
             return False
@@ -531,7 +674,7 @@ class MainWindow(QMainWindow):
         quality = -1
         if fmt in ("JPEG", "WEBP"):
             q0 = int(self.settings.value("jpeg_quality", 92))
-            quality, ok = QInputDialog.getInt(self, "품질", f"{fmt} 품질 (1–100)", q0, 1, 100)
+            quality, ok = QInputDialog.getInt(self, tr("품질"), tr("{fmt} 품질 (1–100)").format(fmt=fmt), q0, 1, 100)
             if not ok:
                 return False
             self.settings.setValue("jpeg_quality", quality)
@@ -553,7 +696,7 @@ class MainWindow(QMainWindow):
         if not ok:
             if os.path.exists(tmp):
                 os.remove(tmp)
-            QMessageBox.warning(self, APP, f"저장하지 못했습니다:\n{err}")
+            QMessageBox.warning(self, APP, tr("저장하지 못했습니다:\n{err}").format(err=err))
             return False
         self.loader.invalidate(path)
         self.filmstrip.invalidate(path)
@@ -561,7 +704,7 @@ class MainWindow(QMainWindow):
         self._watch_file(path)                 # 교체 저장으로 풀린 감시를 다시 등록
         self._loaded_mtime = self._mtime(path)
         self._refresh_info()
-        self.statusBar().showMessage(f"저장됨: {path}", 3000)
+        self.statusBar().showMessage(tr("저장됨: {path}").format(path=path), 3000)
         if not self.files or os.path.dirname(path) == os.path.dirname(self.files[0]) or len(self.files) <= 1:
             self._scan_folder(path)
         self._update_title()
@@ -580,7 +723,7 @@ class MainWindow(QMainWindow):
                     metadata.save_pillow(edits.qimage_to_pil(img), path, fmt, quality, exif_bytes, icc)
                     return True, ""
                 except Exception as e:  # noqa: BLE001 - 메타데이터 문제로 저장 자체가 막히지 않게 Qt 로 재시도
-                    self.statusBar().showMessage(f"메타데이터 없이 저장합니다: {e}", 4000)
+                    self.statusBar().showMessage(tr("메타데이터 없이 저장합니다: {err}").format(err=e), 4000)
         writer = QImageWriter(path, fmt.encode())
         writer.setQuality(quality)
         if writer.write(img):
@@ -591,21 +734,24 @@ class MainWindow(QMainWindow):
         if not self.files or not self.session or not self.session.path:
             return
         path = self.files[self.index]
-        if QMessageBox.question(self, APP, f"휴지통으로 보낼까요?\n{os.path.basename(path)}",
+        if QMessageBox.question(self, APP, tr("휴지통으로 보낼까요?\n{name}").format(name=os.path.basename(path)),
                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes) != QMessageBox.Yes:
             return
         from PySide6.QtCore import QFile
         res = QFile.moveToTrash(path)
         ok = res[0] if isinstance(res, tuple) else bool(res)
         if not ok:
-            QMessageBox.warning(self, APP, "삭제하지 못했습니다.")
+            QMessageBox.warning(self, APP, tr("삭제하지 못했습니다."))
             return
         self.loader.invalidate(path)
+        self.marks.forget(path)
+        if path in self._all_files:
+            self._all_files.remove(path)
         self.session.dirty = False
         del self.files[self.index]
         self.filmstrip.remove(self.index)
         if not self.files:
-            self._show_empty("폴더에 남은 이미지가 없습니다")
+            self._show_empty(tr("폴더에 남은 이미지가 없습니다"))
             return
         self._load_index(min(self.index, len(self.files) - 1))
 
@@ -616,21 +762,21 @@ class MainWindow(QMainWindow):
     def copy_path(self) -> None:
         if self.session and self.session.path:
             QGuiApplication.clipboard().setText(os.path.normpath(self.session.path))
-            self.statusBar().showMessage("경로를 복사했습니다", 1500)
+            self.statusBar().showMessage(tr("경로를 복사했습니다"), 1500)
 
     def copy_image(self) -> None:
         if self.session:
             QGuiApplication.clipboard().setImage(self.session.image)
-            self.statusBar().showMessage("이미지를 클립보드에 복사했습니다", 1500)
+            self.statusBar().showMessage(tr("이미지를 클립보드에 복사했습니다"), 1500)
 
     def paste_image(self) -> None:
         img = QGuiApplication.clipboard().image()
         if img.isNull():
-            self.statusBar().showMessage("클립보드에 이미지가 없습니다", 1500)
+            self.statusBar().showMessage(tr("클립보드에 이미지가 없습니다"), 1500)
             return
         if not self._confirm_discard():
             return
-        self.files, self.index = [], -1
+        self.files, self.index, self._all_files = [], -1, []
         self.session = EditSession("", img)
         self.session.dirty = True
         self.canvas.set_image(img)
@@ -648,6 +794,9 @@ class MainWindow(QMainWindow):
         if full:
             self.crop_toolbar.hide()
             self.tool_toolbar.hide()
+            self.compare_toolbar.hide()
+        elif self.compare_mode:
+            self.compare_toolbar.show()
         self.statusBar().setVisible(not full)
         self.showFullScreen() if full else self.showNormal()
         if self.a_info.isChecked():   # 정보: 일반=패널, 전체화면=오버레이
@@ -658,6 +807,8 @@ class MainWindow(QMainWindow):
             self.canvas.set_tool("")
         elif self.canvas.crop_mode():
             self.canvas.set_crop_mode(False)
+        elif self.compare_mode:
+            self.toggle_compare("")
         elif self.slideshow.isActive():
             self.toggle_slideshow()
         elif self.isFullScreen():
@@ -677,13 +828,284 @@ class MainWindow(QMainWindow):
         else:
             self.a_slide.setChecked(False)
 
+    # ---------------------------------------------------------------- 고르기: 별점 · 라벨 · 필터 (v1.3)
+    def _open_mark_store(self) -> ratings.MarkStore:
+        try:
+            return ratings.MarkStore()
+        except Exception:  # noqa: BLE001 - 데이터 폴더를 못 쓰면 이번 실행만 임시 폴더에
+            import tempfile
+            return ratings.MarkStore(tempfile.mkdtemp(prefix="picswift-"))
+
+    def _filtered(self, files: list[str]) -> list[str]:
+        if self.filter == "all":
+            return list(files)
+        marks = self.marks.get_many(files)
+        return [p for p in files if ratings.matches(marks[p], self.filter)]
+
+    def _set_listing(self, all_files: list[str]) -> None:
+        """폴더 전체 목록을 받아 필터를 적용해 화면 목록으로."""
+        self._all_files = list(all_files)
+        self.files = self._filtered(all_files)
+        self.filmstrip.set_marks(self.marks.get_many(self._all_files))
+
+    def _reset_filter(self) -> None:
+        if self.filter != "all":
+            self.filter = "all"
+            self._sync_filter_ui()
+
+    def _sync_filter_ui(self) -> None:
+        self.filter_actions[self.filter].setChecked(True)
+        i = self.filter_box.findData(self.filter)
+        if i != self.filter_box.currentIndex():
+            self.filter_box.blockSignals(True)
+            self.filter_box.setCurrentIndex(i)
+            self.filter_box.blockSignals(False)
+        self.filter_box.setStyleSheet("" if self.filter == "all" else
+                                      f"QComboBox{{color:{theme.colors()['accent']};font-weight:600;}}")
+
+    def set_filter(self, flt: str) -> None:
+        if flt not in ratings.FILTERS or (flt == self.filter):
+            return
+        if not self._confirm_discard():
+            self._sync_filter_ui()
+            return
+        cur = self.files[self.index] if self.files and 0 <= self.index < len(self.files) else None
+        self.filter = flt
+        self._sync_filter_ui()
+        self._refilter(cur)
+
+    def _refilter(self, prefer: str | None) -> None:
+        """필터를 다시 적용. prefer 가 남아 있으면 그 사진, 아니면 같은 순번 근처."""
+        if not self._all_files:
+            return
+        old_index = max(self.index, 0)
+        self.files = self._filtered(self._all_files)
+        if not self.files:
+            self._show_empty(tr("필터 조건에 맞는 사진이 없습니다") + "\n\n" + tr("필터: {name}").format(
+                name=ratings.filter_name(self.filter)))
+            return
+        if prefer in self.files:
+            self.index = self.files.index(prefer)
+            self.filmstrip.set_current(self.index)
+            self._update_status()
+            if not self.session:
+                self._load_index(self.index)
+            return
+        self._load_index(min(old_index, len(self.files) - 1))
+
+    def _current_path(self) -> str:
+        return self.session.path if self.session and self.session.path else ""
+
+    def current_mark(self) -> Mark:
+        p = self._current_path()
+        return self.marks.get(p) if p else EMPTY
+
+    def set_rating(self, n: int) -> None:
+        p = self._current_path()
+        if not p:
+            return
+        self._after_mark(p, self.marks.set_rating(p, n))
+        self.statusBar().showMessage(tr("별점 {n}").format(n=n) if n else tr("별점 지움"), 1200)
+
+    def set_label(self, key: str) -> None:
+        p = self._current_path()
+        if not p:
+            return
+        m = self.marks.set_label(p, key)
+        self._after_mark(p, m)
+        self.statusBar().showMessage(tr("라벨: {name}").format(name=tr(ratings.LABEL_NAME[m.label]))
+                                     if m.label else tr("라벨 지움"), 1200)
+
+    def _after_mark(self, path: str, mark: Mark) -> None:
+        self.filmstrip.set_mark(path, mark)
+        self._update_status()
+        self._refresh_info()
+        self._update_compare()
+        if not ratings.matches(mark, self.filter):
+            # 필터에서 빠진 사진: 같은 순번의 다음 사진으로 (고르기 흐름)
+            QTimer.singleShot(150, lambda: self._refilter(None))
+
+    def collect_dialog(self) -> None:
+        files = self._all_files or self.files
+        if not files:
+            self.statusBar().showMessage(tr("먼저 폴더를 여세요"), 2000)
+            return
+        from .collectdialog import CollectDialog
+        dlg = CollectDialog(list(files), self.marks, self.settings, self)
+        if dlg.exec() and dlg.result_ and dlg.move_btn.isChecked() and dlg.result_.done:
+            self._on_folder_changed()       # 이동했으면 목록 즉시 갱신 (감시 알림을 기다리지 않음)
+
+    # ---------------------------------------------------------------- 비교 보기 (v1.3)
+    def _compare_button(self) -> None:
+        if self.compare_mode:
+            self.toggle_compare("")
+        else:
+            self.toggle_compare("before" if self.session and self.session.dirty else "pin")
+
+    def toggle_compare(self, mode: str) -> None:
+        if mode and (not self.session or mode == self.compare_mode):
+            mode = ""
+        if mode == "pin":
+            self._pin = (self.session.path, self.session.image)
+        self.compare_mode = mode
+        self.a_compare_before.setChecked(mode == "before")
+        self.a_compare_pin.setChecked(mode == "pin")
+        self.compare_canvas.setVisible(bool(mode))
+        self.compare_toolbar.setVisible(bool(mode) and not self.isFullScreen())
+        self.a_compare_swap.setEnabled(mode == "pin")
+        if not mode:
+            self._pin = None
+            self.compare_canvas.clear()
+            self.canvas.caption = ""
+            self.canvas.caption_color = None
+            self.canvas.update()
+            return
+        self.compare_label.setText("  " + (tr("편집 전후 비교") if mode == "before" else
+                                           tr("두 사진 비교 — ←/→ 로 오른쪽 사진을 넘기세요")) + "  ")
+        self.compare_canvas.set_image(self._compare_left_image())
+        QTimer.singleShot(0, self._after_compare_layout)
+        self._update_compare()
+
+    def _after_compare_layout(self) -> None:
+        """나란히 놓여 캔버스 폭이 바뀐 뒤 맞춤 → 왼쪽을 오른쪽 보기에 맞춘다."""
+        if self.canvas._fit:
+            self.canvas.fit()
+        self._sync_view(self.canvas, self.compare_canvas, force=True)
+
+    def _compare_left_image(self) -> QImage:
+        if self.compare_mode == "before" and self.session:
+            return self.session.original
+        if self.compare_mode == "pin" and self._pin:
+            return self._pin[1]
+        return QImage()
+
+    def _caption(self, path: str) -> tuple[str, QColor | None]:
+        m = self.marks.get(path) if path else EMPTY
+        name = os.path.basename(path) if path else tr("클립보드 이미지")
+        text = name + (f"   {'★' * m.rating}" if m.rating else "")
+        return text, (QColor(LABEL_COLOR[m.label]) if m.label else None)
+
+    def _update_compare(self) -> None:
+        if not self.compare_mode:
+            return
+        if not self.session:
+            self.canvas.caption = ""
+            return
+        if self.compare_mode == "before":
+            left = self.session.original
+            if left.cacheKey() != self.compare_canvas.image().cacheKey():
+                self.compare_canvas.set_image(left)
+                self._sync_view(self.canvas, self.compare_canvas, force=True)
+            self.compare_canvas.caption = tr("원본")
+            self.canvas.caption = tr("편집 후") if self.session.dirty else tr("편집 후 (아직 변경 없음)")
+            self.compare_canvas.caption_color = self.canvas.caption_color = None
+        else:
+            path = self._pin[0] if self._pin else ""
+            self.compare_canvas.caption, self.compare_canvas.caption_color = self._caption(path)
+            self.canvas.caption, self.canvas.caption_color = self._caption(self.session.path)
+            self._sync_view(self.canvas, self.compare_canvas, force=True)
+        self.compare_canvas.update()
+        self.canvas.update()
+
+    def swap_compare(self) -> None:
+        """두 사진 비교: 왼쪽(고정)과 오른쪽(현재)을 맞바꾼다."""
+        if self.compare_mode != "pin" or not self._pin or not self.session:
+            return
+        old_path, _old_img = self._pin
+        if old_path not in self.files:
+            self.statusBar().showMessage(tr("고정한 사진이 현재 목록에 없습니다"), 2000)
+            return
+        new_pin = (self.session.path, self.session.image)
+        if not self._confirm_discard():
+            return
+        self._pin = new_pin
+        self.compare_canvas.set_image(new_pin[1])
+        i = self.files.index(old_path)
+        self._direction = 1 if i >= self.index else -1
+        self._load_index(i)
+
+    def _on_sync_toggled(self) -> None:
+        self._save_flag("compare_sync", self.a_compare_sync)
+        if self.a_compare_sync.isChecked():
+            self._sync_view(self.canvas, self.compare_canvas, force=True)
+
+    def _sync_view(self, src: ImageCanvas, dst: ImageCanvas, force: bool = False) -> None:
+        if self._syncing or not self.compare_mode or not (force or self.a_compare_sync.isChecked()):
+            return
+        self._syncing = True
+        try:
+            dst.set_view_state(src.view_state())
+        finally:
+            self._syncing = False
+
+    # ---------------------------------------------------------------- 색: 레벨 · 커브 (v1.3)
+    def tone_dialog(self) -> None:
+        if not self.session:
+            return
+        from .tonedialog import ToneDialog
+        dlg = ToneDialog(self.session.image, self)
+        dlg.resize(980, 640)
+        if dlg.exec() and not dlg.is_identity():
+            luts = dlg.luts()
+            self._edit(lambda im: tone.apply_luts(im, **luts), keep_view=True)
+
+    # ---------------------------------------------------------------- 테마 · 언어 (v1.3)
+    def set_theme(self, name: str) -> None:
+        self.settings.setValue("theme", name)
+        app = QApplication.instance()
+        if app is not None:
+            theme.apply(app, name)
+        self.apply_theme()
+
+    def apply_theme(self) -> None:
+        self.filmstrip.apply_theme()
+        self.info_panel.apply_theme()
+        self._sync_filter_ui()
+        self._update_color_btn()
+        self.canvas.update()
+        self.compare_canvas.update()
+
+    def set_language(self, lang: str) -> None:
+        old = str(self.settings.value("language", "auto"))
+        self.settings.setValue("language", lang)
+        if i18n.resolve(lang) == i18n.language() or lang == old:
+            return
+        # 바뀐 언어로 안내 (새 언어 기준 문구)
+        ko = i18n.resolve(lang) == "ko"
+        text = tr("언어를 바꾸려면 다시 시작해야 합니다.\n지금 다시 시작할까요?") if ko else \
+            "PicSwift needs to restart to change the language.\nRestart now?"
+        if QMessageBox.question(self, APP, text, QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.Yes) == QMessageBox.Yes:
+            self.restart()
+
+    def restart(self) -> None:
+        if not self._confirm_discard():
+            return
+        import sys
+        from PySide6.QtCore import QProcess
+        args = [a for a in sys.argv[1:] if a.startswith("-") and a != "--new-window"]
+        target = self._current_path() or (os.path.dirname(self.files[0]) if self.files else "")
+        script = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
+        if getattr(sys, "frozen", False):
+            pargs = []
+        elif script.endswith((".py", ".pyw")) and os.path.basename(script) != "__main__.py":
+            pargs = (["-I"] if sys.flags.isolated else []) + [script]
+        else:
+            pargs = ["-m", "picswift"]
+        prog = sys.executable
+        if self.session:
+            self.session.dirty = False
+        QProcess.startDetached(prog, pargs + args + ["--new-window"] + ([target] if target else []))
+        self.close()
+        QApplication.instance().quit()
+
     # ---------------------------------------------------------------- 최근 항목
     def _build_recent_menu(self) -> None:
         m = self.recent_menu
         m.clear()
         items = recent.load(self.settings)
         if not items:
-            m.addAction("(비어 있음)").setEnabled(False)
+            m.addAction(tr("(비어 있음)")).setEnabled(False)
             return
         for i, p in enumerate(items):
             kind = "📁" if os.path.isdir(p) else "🖼"
@@ -692,7 +1114,7 @@ class MainWindow(QMainWindow):
             act.setEnabled(os.path.exists(p))   # 지워졌거나 연결 안 된 드라이브는 회색
             act.triggered.connect(lambda _=False, path=p: self.open_path(path))
         m.addSeparator()
-        m.addAction("목록 지우기", lambda: recent.clear(self.settings))
+        m.addAction(tr("목록 지우기"), lambda: recent.clear(self.settings))
 
     # ---------------------------------------------------------------- 폴더 자동 갱신
     def _watch_folder(self, folder: str) -> None:
@@ -720,11 +1142,14 @@ class MainWindow(QMainWindow):
         dirs = self.watcher.directories()
         if not dirs:
             return
-        new = list_images(dirs[0])
-        if new == self.files:
+        all_new = list_images(dirs[0])
+        if all_new == self._all_files:
             # 목록은 같아도 현재 파일이 "교체 저장"(다른 프로그램)됐을 수 있다: 파일 감시는 이때 풀린다
             self._on_file_changed()
             return
+        self._all_files = all_new
+        new = self._filtered(all_new)
+        self.filmstrip.set_marks(self.marks.get_many(all_new))
         cur = self.files[self.index] if self.files and 0 <= self.index < len(self.files) else None
         if cur in new:                                  # 추가/삭제된 다른 파일만 반영
             self.files, self.index = new, new.index(cur)
@@ -733,10 +1158,10 @@ class MainWindow(QMainWindow):
             return
         if self.session and self.session.dirty:         # 편집 중인 파일이 밖에서 지워짐 → 화면은 유지
             self.files, self.index = new, min(self.index, len(new) - 1)
-            self.statusBar().showMessage("원본 파일이 폴더에서 사라졌습니다. 저장하면 다시 만들어집니다.", 5000)
+            self.statusBar().showMessage(tr("원본 파일이 폴더에서 사라졌습니다. 저장하면 다시 만들어집니다."), 5000)
             return
         if not new:
-            self._show_empty("폴더에 남은 이미지가 없습니다")
+            self._show_empty(tr("폴더에 남은 이미지가 없습니다") if not all_new else tr("필터 조건에 맞는 사진이 없습니다"))
             return
         self.files = new
         self._load_index(min(max(self.index, 0), len(new) - 1))
@@ -751,7 +1176,7 @@ class MainWindow(QMainWindow):
             self.loader.invalidate(path)
             self.filmstrip.invalidate(path)
             self._load_index(self.index)                # 다른 프로그램이 고친 내용으로 다시 불러오기
-            self.statusBar().showMessage("파일이 바뀌어 다시 불러왔습니다", 2500)
+            self.statusBar().showMessage(tr("파일이 바뀌어 다시 불러왔습니다"), 2500)
 
     # ---------------------------------------------------------------- 업데이트 확인
     def _auto_update_check(self) -> None:
@@ -765,24 +1190,24 @@ class MainWindow(QMainWindow):
             self.settings.setValue("last_update_check", time.time())
         if err or not info.get("version"):
             if manual:
-                QMessageBox.information(self, APP, "업데이트를 확인할 수 없습니다.\n"
-                                                   "인터넷 연결을 확인하거나 잠시 후 다시 시도하세요.")
+                QMessageBox.information(self, APP, tr("업데이트를 확인할 수 없습니다.\n"
+                                                      "인터넷 연결을 확인하거나 잠시 후 다시 시도하세요."))
             return
         latest = info["version"]
         if not is_newer(latest):
             if manual:
-                QMessageBox.information(self, APP, f"최신 버전입니다. (현재 {__version__})")
+                QMessageBox.information(self, APP, tr("최신 버전입니다. (현재 {version})").format(version=__version__))
             return
         if not manual and self.settings.value("skipped_version", "") == latest:
             return
         box = QMessageBox(self)
         box.setWindowTitle(APP)
-        box.setText(f"새 버전 <b>{latest}</b> 이 있습니다. (현재 {__version__})")
+        box.setText(tr("새 버전 <b>{latest}</b> 이 있습니다. (현재 {version})").format(latest=latest, version=__version__))
         if info.get("notes"):
             box.setDetailedText(info["notes"])
-        open_btn = box.addButton("다운로드 페이지 열기", QMessageBox.AcceptRole)
-        box.addButton("나중에", QMessageBox.RejectRole)
-        skip_btn = box.addButton("이 버전 건너뛰기", QMessageBox.DestructiveRole) if not manual else None
+        open_btn = box.addButton(tr("다운로드 페이지 열기"), QMessageBox.AcceptRole)
+        box.addButton(tr("나중에"), QMessageBox.RejectRole)
+        skip_btn = box.addButton(tr("이 버전 건너뛰기"), QMessageBox.DestructiveRole) if not manual else None
         box.exec()
         if box.clickedButton() is open_btn:
             QDesktopServices.openUrl(QUrl(info["url"]))
@@ -804,11 +1229,11 @@ class MainWindow(QMainWindow):
         for key, acts in self._tool_widgets.items():
             for act in acts:
                 act.setVisible(key in show)
-        self.tool_label.setText({"mosaic": "  모자이크", "arrow": "  화살표", "text": "  텍스트"}.get(tool, ""))
+        self.tool_label.setText({"mosaic": tr("  모자이크"), "arrow": tr("  화살표"), "text": tr("  텍스트")}.get(tool, ""))
         self.tool_toolbar.setVisible(bool(tool) and not self.isFullScreen())
 
     def _choose_color(self) -> None:
-        c = QColorDialog.getColor(self.tool_color, self, "색 선택")
+        c = QColorDialog.getColor(self.tool_color, self, tr("색 선택"))
         if c.isValid():
             self.tool_color = c
             self._update_color_btn()
@@ -849,7 +1274,7 @@ class MainWindow(QMainWindow):
     def _apply_text(self, pos) -> None:
         if not self.session:
             return
-        text, ok = QInputDialog.getMultiLineText(self, "텍스트 넣기", "넣을 글자 (여러 줄 가능):")
+        text, ok = QInputDialog.getMultiLineText(self, tr("텍스트 넣기"), tr("넣을 글자 (여러 줄 가능):"))
         if ok and text.strip():
             k = SIZES[self.size_box.currentIndex()][1]
             size = max(8, round(edits.default_sizes(self.session.image)["text"] * k))
@@ -907,11 +1332,17 @@ class MainWindow(QMainWindow):
         if not s:
             self.info_panel.show_empty()
             return
+        hist = tone.histogram(s.image)
+        self.info_panel.show_histogram(hist, tone.clipping(hist))
         if not s.path:
-            self.info_panel.show_empty(f"클립보드 이미지  {s.image.width()} × {s.image.height()}")
+            self.info_panel.show_empty(tr("클립보드 이미지  {w} × {h}").format(w=s.image.width(), h=s.image.height()))
             return
         info = metadata.read_info(s.path, s.image.width(), s.image.height())
-        self.info_panel.show_info(info, "● 저장되지 않은 변경이 있습니다 (해상도는 편집 후 기준)" if s.dirty else "")
+        m = self.marks.get(s.path)
+        info.sections.insert(0, (tr("고르기"), [
+            (tr("별점"), ratings.stars_text(m.rating) or tr("없음")),
+            (tr("색 라벨"), tr(ratings.LABEL_NAME[m.label]) if m.label else tr("없음"))]))
+        self.info_panel.show_info(info, tr("● 저장되지 않은 변경이 있습니다 (해상도는 편집 후 기준)") if s.dirty else "")
 
     def _flag(self, key: str, default: bool) -> bool:
         return str(self.settings.value(key, "true" if default else "false")).lower() == "true"
@@ -922,16 +1353,16 @@ class MainWindow(QMainWindow):
     def about(self) -> None:
         QMessageBox.about(
             self, APP,
-            f"<b>{APP} {__version__}</b><br>빠른 이미지 뷰어 + 간편 편집기<br><br>"
+            f"<b>{APP} {__version__}</b><br>" + tr("빠른 이미지 뷰어 + 간편 편집기") + "<br><br>"
             f"<a href='https://github.com/{REPO}'>github.com/{REPO}</a><br><br>"
-            "단축키는 각 메뉴에 표시됩니다.<br>"
-            "오픈소스 구성요소(Qt·PySide6 LGPL-3.0, Python, Pillow, pi-heif 등)의 라이선스는<br>"
-            "설치 폴더의 <code>app\\THIRD_PARTY_NOTICES.md</code> 를 참고하세요.")
+            + tr("단축키는 각 메뉴에 표시됩니다.<br>"
+                 "오픈소스 구성요소(Qt·PySide6 LGPL-3.0, Python, Pillow, pi-heif 등)의 라이선스는<br>"
+                 "설치 폴더의 <code>app\\THIRD_PARTY_NOTICES.md</code> 를 참고하세요."))
 
     # ================================================================ 상태 표시
     def _update_title(self) -> None:
         name = os.path.basename(self.session.path) if self.session and self.session.path else \
-            ("클립보드 이미지" if self.session else "")
+            (tr("클립보드 이미지") if self.session else "")
         self.setWindowTitle(f"{name}[*] — {APP}" if name else APP)
         self.setWindowModified(bool(self.session and self.session.dirty))
 
@@ -940,20 +1371,29 @@ class MainWindow(QMainWindow):
         if not s:
             self.st_left.setText("" if not self.files else self.st_left.text())
             self.st_right.setText("")
+            self.st_mark.setText("")
             self.canvas.overlay_lines = []
             return
         img = s.image
         pos = f"{self.index + 1} / {len(self.files)}" if self.files else "—"
         size = human_size(os.path.getsize(s.path)) if s.path and os.path.exists(s.path) else "—"
         zoom = f"{self.canvas.zoom * 100:.0f}%"
-        self.st_left.setText(os.path.normpath(s.path) if s.path else "클립보드 이미지")
+        self.st_left.setText(os.path.normpath(s.path) if s.path else tr("클립보드 이미지"))
         self.st_right.setText(f"{pos}  ·  {img.width()}×{img.height()}  ·  {size}  ·  {zoom}")
-        lines = [os.path.basename(s.path) or "클립보드 이미지", f"{img.width()} × {img.height()} px",
-                 f"파일 크기  {size}", f"확대  {zoom}", f"순서  {pos}"]
+        m = self.marks.get(s.path) if s.path else EMPTY
+        dot = f"<span style='color:{LABEL_COLOR[m.label]}'>●</span> " if m.label else ""
+        stars = f"<span style='color:{theme.colors()['star']}'>{'★' * m.rating}</span>" if m.rating else ""
+        self.st_mark.setText(dot + stars)
+        lines = [os.path.basename(s.path) or tr("클립보드 이미지"), f"{img.width()} × {img.height()} px",
+                 tr("파일 크기  {size}").format(size=size), tr("확대  {zoom}").format(zoom=zoom),
+                 tr("순서  {pos}").format(pos=pos)]
         if s.path and os.path.exists(s.path):
-            lines.append("수정  " + time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(s.path))))
+            lines.append(tr("수정  ") + time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(s.path))))
+        if m.rating or m.label:
+            lines.append(("★" * m.rating + "  " if m.rating else "") +
+                         (tr(ratings.LABEL_NAME[m.label]) if m.label else ""))
         if s.dirty:
-            lines.append("● 저장되지 않은 변경")
+            lines.append(tr("● 저장되지 않은 변경"))
         self.canvas.overlay_lines = lines
         self.canvas.update()
 
@@ -961,6 +1401,12 @@ class MainWindow(QMainWindow):
         has = self.session is not None
         for a in self.edit_actions:
             a.setEnabled(has)
+        can_mark = bool(has and self.session.path)
+        for a in self.rating_actions + self.label_actions:
+            a.setEnabled(can_mark)
+        self.a_compare_before.setEnabled(has)
+        self.a_compare_pin.setEnabled(has)
+        self.a_compare_btn.setEnabled(has)
         self.a_save.setEnabled(bool(has and self.session.dirty))
         self.a_undo.setEnabled(bool(has and self.session.can_undo()))
         self.a_redo.setEnabled(bool(has and self.session.can_redo()))
@@ -973,7 +1419,7 @@ class MainWindow(QMainWindow):
         if not self.session or not self.session.dirty:
             return True
         r = QMessageBox.question(
-            self, APP, "변경 내용을 저장할까요?",
+            self, APP, tr("변경 내용을 저장할까요?"),
             QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
         if r == QMessageBox.Save:
             return self.save_as() if not self.session.path else self.save()

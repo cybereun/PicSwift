@@ -98,6 +98,7 @@ class EditSession:
     def __init__(self, path: str, image: QImage):
         self.path = path
         self.image = image
+        self.original = image          # 불러온 그대로 (편집 전후 비교용, v1.3)
         self._undo: list[QImage] = []
         self._redo: list[QImage] = []
         self.dirty = False

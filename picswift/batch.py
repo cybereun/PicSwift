@@ -15,9 +15,10 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QPushButton, QSpinBox, QVBoxLayout)
 
 from . import metadata
-from .utils import READ_EXTS, natural_key, reveal_in_explorer
+from .i18n import N_, tr
+from .utils import READ_EXTS, natural_key, reveal_in_explorer, unique_path
 
-OUT_DIR_NAME = "PicSwift_출력"
+OUT_DIR_NAME = N_("PicSwift_출력")
 FORMAT_EXT = {"JPEG": ".jpg", "PNG": ".png", "WEBP": ".webp", "BMP": ".bmp", "TIFF": ".tif", "GIF": ".gif"}
 
 
@@ -53,15 +54,7 @@ def _target_size(w: int, h: int, opts: BatchOptions) -> tuple[int, int]:
     return max(1, round(w * k)), max(1, round(h * k))
 
 
-def _unique_path(path: str) -> str:
-    """같은 이름이 있으면 '이름 (2).jpg' 처럼 번호를 붙인다 — 절대 덮어쓰지 않음."""
-    if not os.path.exists(path):
-        return path
-    base, ext = os.path.splitext(path)
-    n = 2
-    while os.path.exists(f"{base} ({n}){ext}"):
-        n += 1
-    return f"{base} ({n}){ext}"
+_unique_path = unique_path   # v1.3: utils 로 옮김 (ratings.collect 와 공유)
 
 
 def process_one(src: str, opts: BatchOptions) -> str:
@@ -147,7 +140,7 @@ class BatchWorker(QThread):
 class BatchDialog(QDialog):
     def __init__(self, files: list[str], folder: str, settings, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("일괄 처리")
+        self.setWindowTitle(tr("일괄 처리"))
         self.resize(820, 560)
         self.settings = settings
         self.worker: BatchWorker | None = None
@@ -158,7 +151,7 @@ class BatchDialog(QDialog):
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         for f in files:
             self._add_item(f)
-        b_all, b_none, b_add = QPushButton("모두 선택"), QPushButton("모두 해제"), QPushButton("파일 추가…")
+        b_all, b_none, b_add = QPushButton(tr("모두 선택")), QPushButton(tr("모두 해제")), QPushButton(tr("파일 추가…"))
         b_all.clicked.connect(lambda: self._check_all(True))
         b_none.clicked.connect(lambda: self._check_all(False))
         b_add.clicked.connect(self._add_files)
@@ -175,41 +168,41 @@ class BatchDialog(QDialog):
         # ---- 옵션
         v = settings.value
         self.resize_mode = QComboBox()
-        self.resize_mode.addItems(["그대로", "긴 변을 지정 크기로(px)", "비율(%)"])
+        self.resize_mode.addItems([tr("그대로"), tr("긴 변을 지정 크기로(px)"), tr("비율(%)")])
         self.resize_mode.setCurrentIndex(int(v("batch/resize", 1)))
         self.resize_value = QSpinBox(minimum=1, maximum=20000)
         self.resize_value.setValue(int(v("batch/resize_value", 1920)))
         self.fmt = QComboBox()
-        self.fmt.addItems(["원본 형식 유지 (HEIC/AVIF → JPG)", "JPG", "PNG", "WebP"])
+        self.fmt.addItems([tr("원본 형식 유지 (HEIC/AVIF → JPG)"), "JPG", "PNG", "WebP"])
         self.fmt.setCurrentIndex(int(v("batch/fmt", 0)))
         self.quality = QSpinBox(minimum=1, maximum=100)
         self.quality.setValue(int(v("batch/quality", 90)))
         self.rotate = QComboBox()
-        self.rotate.addItems(["회전 안 함", "오른쪽 90°", "180°", "왼쪽 90°"])
+        self.rotate.addItems([tr("회전 안 함"), tr("오른쪽 90°"), "180°", tr("왼쪽 90°")])
         self.meta = QComboBox()
-        self.meta.addItems(["촬영 정보 유지", "위치 정보(GPS)만 제거", "모두 제거"])
+        self.meta.addItems([tr("촬영 정보 유지"), tr("위치 정보(GPS)만 제거"), tr("모두 제거")])
         self.meta.setCurrentIndex(int(v("batch/meta", 0)))
         self.suffix = QLineEdit(str(v("batch/suffix", "")))
-        self.suffix.setPlaceholderText("예: _small  (비우면 원래 이름)")
-        self.out_dir = QLineEdit(os.path.join(folder, OUT_DIR_NAME) if folder else "")
-        b_out = QPushButton("찾아보기…")
+        self.suffix.setPlaceholderText(tr("예: _small  (비우면 원래 이름)"))
+        self.out_dir = QLineEdit(os.path.join(folder, tr(OUT_DIR_NAME)) if folder else "")
+        b_out = QPushButton(tr("찾아보기…"))
         b_out.clicked.connect(self._choose_out)
         out_row = QHBoxLayout()
         out_row.addWidget(self.out_dir, 1)
         out_row.addWidget(b_out)
-        self.open_after = QCheckBox("끝나면 출력 폴더 열기", checked=True)
+        self.open_after = QCheckBox(tr("끝나면 출력 폴더 열기"), checked=True)
 
         form = QFormLayout()
-        form.addRow("크기", self.resize_mode)
+        form.addRow(tr("크기"), self.resize_mode)
         form.addRow("", self.resize_value)
-        form.addRow("형식", self.fmt)
-        form.addRow("품질 (JPG/WebP)", self.quality)
-        form.addRow("회전", self.rotate)
-        form.addRow("메타데이터", self.meta)
-        form.addRow("파일 이름 뒤에", self.suffix)
-        box = QGroupBox("작업")
+        form.addRow(tr("형식"), self.fmt)
+        form.addRow(tr("품질 (JPG/WebP)"), self.quality)
+        form.addRow(tr("회전"), self.rotate)
+        form.addRow(tr("메타데이터"), self.meta)
+        form.addRow(tr("파일 이름 뒤에"), self.suffix)
+        box = QGroupBox(tr("작업"))
         box.setLayout(form)
-        out_box = QGroupBox("저장 위치 (원본은 바뀌지 않으며, 같은 이름은 번호를 붙여 저장)")
+        out_box = QGroupBox(tr("저장 위치 (원본은 바뀌지 않으며, 같은 이름은 번호를 붙여 저장)"))
         ob = QVBoxLayout(out_box)
         ob.addLayout(out_row)
         ob.addWidget(self.open_after)
@@ -222,8 +215,8 @@ class BatchDialog(QDialog):
         body.addLayout(left, 1)
         body.addLayout(right, 1)
         self.buttons = QDialogButtonBox()
-        self.run_btn = self.buttons.addButton("실행", QDialogButtonBox.AcceptRole)
-        self.buttons.addButton("닫기", QDialogButtonBox.RejectRole)
+        self.run_btn = self.buttons.addButton(tr("실행"), QDialogButtonBox.AcceptRole)
+        self.buttons.addButton(tr("닫기"), QDialogButtonBox.RejectRole)
         self.run_btn.clicked.connect(self.start)
         self.buttons.rejected.connect(self.reject)
         lay = QVBoxLayout(self)
@@ -249,7 +242,7 @@ class BatchDialog(QDialog):
 
     def _add_files(self) -> None:
         pattern = " ".join(f"*{e}" for e in sorted(READ_EXTS))
-        paths, _ = QFileDialog.getOpenFileNames(self, "파일 추가", "", f"이미지 ({pattern})")
+        paths, _ = QFileDialog.getOpenFileNames(self, tr("파일 추가"), "", tr("이미지 ({pattern})").format(pattern=pattern))
         have = set(self.checked_files(all_items=True))
         for p in sorted(paths, key=lambda x: natural_key(os.path.basename(x))):
             if p not in have:
@@ -265,7 +258,7 @@ class BatchDialog(QDialog):
         return out
 
     def _update_count(self) -> None:
-        self.count_label.setText(f"선택: {len(self.checked_files())} / {self.list.count()} 장")
+        self.count_label.setText(tr("선택: {n} / {total} 장").format(n=len(self.checked_files()), total=self.list.count()))
 
     def _on_resize_mode(self, idx: int) -> None:
         self.resize_value.setEnabled(idx != 0)
@@ -276,7 +269,7 @@ class BatchDialog(QDialog):
             self.resize_value.setValue(1920)
 
     def _choose_out(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "저장 위치", self.out_dir.text())
+        d = QFileDialog.getExistingDirectory(self, tr("저장 위치"), self.out_dir.text())
         if d:
             self.out_dir.setText(d)
 
@@ -306,15 +299,15 @@ class BatchDialog(QDialog):
         files = self.checked_files()
         opts = self.options()
         if not files:
-            QMessageBox.information(self, "일괄 처리", "처리할 파일을 선택하세요.")
+            QMessageBox.information(self, tr("일괄 처리"), tr("처리할 파일을 선택하세요."))
             return
         if not opts.out_dir:
-            QMessageBox.information(self, "일괄 처리", "저장 위치를 지정하세요.")
+            QMessageBox.information(self, tr("일괄 처리"), tr("저장 위치를 지정하세요."))
             return
         self._save_settings()
         self.run_btn.setEnabled(False)
-        self.progress = QProgressDialog("준비 중…", "취소", 0, len(files), self)
-        self.progress.setWindowTitle("일괄 처리 중")
+        self.progress = QProgressDialog(tr("준비 중…"), tr("취소"), 0, len(files), self)
+        self.progress.setWindowTitle(tr("일괄 처리 중"))
         self.progress.setWindowModality(Qt.WindowModal)
         self.progress.setMinimumDuration(0)
         self.worker = BatchWorker(files, opts, self)
@@ -333,13 +326,13 @@ class BatchDialog(QDialog):
         self.progress.close()
         self.run_btn.setEnabled(True)
         self.worker.wait()
-        msg = f"완료: {len(res.done)}장"
+        msg = tr("완료: {n}장").format(n=len(res.done))
         if res.failed:
-            msg += f"\n실패: {len(res.failed)}장\n\n" + "\n".join(
+            msg += "\n" + tr("실패: {n}장").format(n=len(res.failed)) + "\n\n" + "\n".join(
                 f"· {os.path.basename(f)}: {e}" for f, e in res.failed[:10])
         if res.cancelled:
-            msg += "\n\n(사용자가 취소했습니다)"
-        QMessageBox.information(self, "일괄 처리", msg)
+            msg += tr("\n\n(사용자가 취소했습니다)")
+        QMessageBox.information(self, tr("일괄 처리"), msg)
         if res.done and self.open_after.isChecked():
             reveal_in_explorer(res.done[0])
 

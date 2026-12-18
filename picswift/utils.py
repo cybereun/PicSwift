@@ -22,6 +22,13 @@ WRITE_FORMATS = {  # 대화상자 필터 이름 -> (확장자, Qt 포맷)
 _NUM_RE = re.compile(r"(\d+)")
 
 
+def open_settings():
+    """앱 설정. PICSWIFT_SETTINGS=<파일> 이면 그 INI (테스트가 실제 사용자 설정/레지스트리를 건드리지 않게)."""
+    from PySide6.QtCore import QSettings
+    ini = os.environ.get("PICSWIFT_SETTINGS")
+    return QSettings(ini, QSettings.IniFormat) if ini else QSettings("PicSwift", "PicSwift")
+
+
 def is_image(path: str) -> bool:
     return os.path.splitext(path)[1].lower() in READ_EXTS
 
@@ -39,6 +46,17 @@ def list_images(folder: str) -> list[str]:
         return []
     names.sort(key=natural_key)
     return [os.path.join(folder, n) for n in names]
+
+
+def unique_path(path: str) -> str:
+    """같은 이름이 있으면 '이름 (2).jpg' 처럼 번호를 붙인다 — 절대 덮어쓰지 않음."""
+    if not os.path.exists(path):
+        return path
+    base, ext = os.path.splitext(path)
+    n = 2
+    while os.path.exists(f"{base} ({n}){ext}"):
+        n += 1
+    return f"{base} ({n}){ext}"
 
 
 def human_size(num: float) -> str:

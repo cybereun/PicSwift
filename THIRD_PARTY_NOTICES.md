@@ -5,7 +5,7 @@ PicSwift 설치파일(`PicSwift_Setup_*.exe`)에는 아래 오픈소스 구성�
 
 | 구성요소 | 버전 | 라이선스 | 설치 폴더 안 라이선스 파일 | 소스 |
 |---|---|---|---|---|
-| Python (CPython) | 3.12.10 | PSF License 2.0 | `python\LICENSE.txt` | https://www.python.org/downloads/source/ |
+| Python (CPython) | 3.12.10 | PSF License 2.0 — 표준 라이브러리 구성요소(SQLite: 퍼블릭 도메인, OpenSSL: Apache-2.0, zlib 등)는 LICENSE.txt 에 함께 수록 | `python\LICENSE.txt` | https://www.python.org/downloads/source/ |
 | Qt 6 (Core, Gui, Widgets, Network, Svg + 플러그인) | 6.12 | **LGPL-3.0** | `app\licenses\LGPL-3.0-only.txt`, `app\licenses\GPL-3.0-only.txt` | https://download.qt.io/official_releases/qt/ |
 | PySide6-Essentials / shiboken6 (Qt for Python) | 6.12.1 | **LGPL-3.0** | 위와 같음, `python\Lib\site-packages\pyside6_essentials-*.dist-info\` | https://code.qt.io/cgit/pyside/pyside-setup.git/ |
 | Pillow | 13.0.0 | MIT-CMU (HPND) — 내장 libjpeg-turbo, libpng, zlib, libwebp, libtiff, libavif 등 포함 | `python\Lib\site-packages\pillow-*.dist-info\licenses\LICENSE` | https://github.com/python-pillow/Pillow |

@@ -5,6 +5,8 @@ import os
 import time
 from dataclasses import dataclass
 
+from .i18n import tr
+
 # EXIF 태그 번호 (Pillow ExifTags 와 동일, 의존 없이 쓰려고 상수로)
 IFD_EXIF, IFD_GPS = 0x8769, 0x8825
 MAKE, MODEL, ORIENTATION, SOFTWARE, DATETIME = 0x010F, 0x0110, 0x0112, 0x0131, 0x0132
@@ -20,6 +22,7 @@ KEEP, STRIP_GPS, STRIP_ALL = "keep", "strip_gps", "strip_all"
 class Info:
     sections: list[tuple[str, list[tuple[str, str]]]]
     gps: tuple[float, float] | None = None
+    has_exif: bool = False      # 촬영/위치 정보가 하나라도 있었는지
 
 
 # ---------------------------------------------------------------- 읽기
@@ -49,7 +52,7 @@ def _exposure(v) -> str:
     t = _num(v)
     if not t:
         return ""
-    return f"1/{round(1 / t)} 초" if t < 1 else f"{t:g} 초"
+    return tr("{v} 초").format(v=f"1/{round(1 / t)}" if t < 1 else f"{t:g}")
 
 
 def _date(v) -> str:
@@ -60,19 +63,19 @@ def _date(v) -> str:
 
 def read_info(path: str, width: int = 0, height: int = 0) -> Info:
     """파일·촬영·위치 정보를 표시용 문자열로. 실패해도 파일 정보는 돌려준다."""
-    file_rows: list[tuple[str, str]] = [("이름", os.path.basename(path))]
+    file_rows: list[tuple[str, str]] = [(tr("이름"), os.path.basename(path))]
     if width and height:
         mp = width * height / 1_000_000
-        file_rows.append(("해상도", f"{width} × {height}  ({mp:.1f} MP)"))
+        file_rows.append((tr("해상도"), f"{width} × {height}  ({mp:.1f} MP)"))
     try:
         st = os.stat(path)
         from .utils import human_size
-        file_rows.append(("크기", human_size(st.st_size)))
-        file_rows.append(("수정한 날짜", time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))))
+        file_rows.append((tr("크기"), human_size(st.st_size)))
+        file_rows.append((tr("수정한 날짜"), time.strftime("%Y-%m-%d %H:%M", time.localtime(st.st_mtime))))
     except OSError:
         pass
-    file_rows.append(("폴더", os.path.dirname(path)))
-    info = Info([("파일", file_rows)])
+    file_rows.append((tr("폴더"), os.path.dirname(path)))
+    info = Info([(tr("파일"), file_rows)])
 
     try:
         from .loader import open_with_pillow
@@ -83,7 +86,7 @@ def read_info(path: str, width: int = 0, height: int = 0) -> Info:
     except Exception:  # noqa: BLE001 - 손상/미지원 파일
         return info
     if fmt:
-        file_rows.insert(1, ("형식", fmt + ("  · 색 프로필 포함" if icc else "")))
+        file_rows.insert(1, (tr("형식"), fmt + (tr("  · 색 프로필 포함") if icc else "")))
     if not exif:
         return info
 
@@ -94,37 +97,39 @@ def read_info(path: str, width: int = 0, height: int = 0) -> Info:
         if value:
             shot.append((label, value))
 
-    add("촬영 날짜", _date(ex.get(DT_ORIGINAL) or exif.get(DATETIME, "")))
+    add(tr("촬영 날짜"), _date(ex.get(DT_ORIGINAL) or exif.get(DATETIME, "")))
     make, model = _text(exif.get(MAKE, "")), _text(exif.get(MODEL, ""))
-    add("카메라", model if make and model.lower().startswith(make.lower().split()[0]) else f"{make} {model}".strip())
-    add("렌즈", _text(ex.get(LENS, "")))
+    add(tr("카메라"), model if make and model.lower().startswith(make.lower().split()[0]) else f"{make} {model}".strip())
+    add(tr("렌즈"), _text(ex.get(LENS, "")))
     f, f35 = _num(ex.get(FOCAL)), _num(ex.get(FOCAL35))
     if f:
-        add("초점 거리", f"{f:g} mm" + (f"  (35mm 환산 {f35:g} mm)" if f35 else ""))
+        add(tr("초점 거리"), f"{f:g} mm" + (tr("  (35mm 환산 {v} mm)").format(v=f"{f35:g}") if f35 else ""))
     fn = _num(ex.get(FNUMBER))
-    add("조리개", f"f/{fn:g}" if fn else "")
-    add("셔터 속도", _exposure(ex.get(EXPOSURE)))
+    add(tr("조리개"), f"f/{fn:g}" if fn else "")
+    add(tr("셔터 속도"), _exposure(ex.get(EXPOSURE)))
     iso = ex.get(ISO)
     add("ISO", str(iso[0] if isinstance(iso, tuple) else iso) if iso else "")
     bias = _num(ex.get(BIAS))
-    add("노출 보정", f"{bias:+.1f} EV" if bias else "")
+    add(tr("노출 보정"), f"{bias:+.1f} EV" if bias else "")
     flash = ex.get(FLASH)
     if flash is not None:
-        add("플래시", "사용" if int(flash) & 1 else "사용 안 함")
-    add("소프트웨어", _text(exif.get(SOFTWARE, "")))
+        add(tr("플래시"), tr("사용") if int(flash) & 1 else tr("사용 안 함"))
+    add(tr("소프트웨어"), _text(exif.get(SOFTWARE, "")))
     if shot:
-        info.sections.append(("촬영 정보", shot))
+        info.sections.append((tr("촬영 정보"), shot))
+        info.has_exif = True
 
     gps = exif.get_ifd(IFD_GPS)
     if gps and 2 in gps and 4 in gps:
         lat, lon = _dms(gps[2], gps.get(1, "N")), _dms(gps[4], gps.get(3, "E"))
         if lat is not None and lon is not None:
             info.gps = (lat, lon)
-            rows = [("위도, 경도", f"{lat:.5f}, {lon:.5f}")]
+            rows = [(tr("위도, 경도"), f"{lat:.5f}, {lon:.5f}")]
             alt = _num(gps.get(6))
             if alt is not None:
-                rows.append(("고도", f"{alt:.0f} m"))
-            info.sections.append(("위치 (GPS)", rows))
+                rows.append((tr("고도"), f"{alt:.0f} m"))
+            info.sections.append((tr("위치 (GPS)"), rows))
+            info.has_exif = True
     return info
 
 

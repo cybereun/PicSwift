@@ -3,13 +3,16 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QObject, QPoint, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer, Signal
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QListView, QListWidget, QListWidgetItem,
                                QStyle, QStyledItemDelegate)
 
+from . import theme
 from .loader import decode_thumbnail
+from .ratings import EMPTY, LABEL_COLOR, Mark
 
+MARK_ROLE = Qt.UserRole + 1   # 항목별 Mark (별점·라벨 배지)
 THUMB = 96                 # 썸네일 최대 변 (논리 픽셀)
 CELL = QSize(THUMB + 12, THUMB + 12)
 SCROLLBAR = 8
@@ -42,8 +45,11 @@ class _ThumbDelegate(QStyledItemDelegate):
         p.setRenderHint(QPainter.Antialiasing)
         selected = bool(opt.state & QStyle.State_Selected)
         if selected or opt.state & QStyle.State_MouseOver:
-            p.setPen(QPen(QColor(66, 133, 244) if selected else QColor(90, 92, 98), 2.5 if selected else 1.5))
-            p.setBrush(QColor(66, 133, 244, 40) if selected else Qt.NoBrush)
+            hi = theme.qcolor("highlight")
+            p.setPen(QPen(hi if selected else theme.qcolor("hover_border"), 2.5 if selected else 1.5))
+            fill = QColor(hi)
+            fill.setAlpha(40)
+            p.setBrush(fill if selected else Qt.NoBrush)
             p.drawRoundedRect(r, 6, 6)
         icon = index.data(Qt.DecorationRole)
         if isinstance(icon, QIcon):
@@ -52,7 +58,29 @@ class _ThumbDelegate(QStyledItemDelegate):
             x = r.x() + (r.width() - size.width()) // 2
             y = r.y() + (r.height() - size.height()) // 2
             p.drawPixmap(x, y, pm)
+        mark = index.data(MARK_ROLE)
+        if isinstance(mark, Mark) and not mark.empty():
+            self._paint_mark(p, r, mark)
         p.restore()
+
+    @staticmethod
+    def _paint_mark(p: QPainter, r, mark: Mark) -> None:
+        if mark.label:
+            p.setPen(QPen(QColor(0, 0, 0, 120), 1))
+            p.setBrush(QColor(LABEL_COLOR.get(mark.label, "#888")))
+            p.drawEllipse(r.right() - 17, r.top() + 5, 12, 12)
+        if mark.rating:
+            text = "★" * mark.rating
+            f = p.font()
+            f.setPixelSize(11)
+            p.setFont(f)
+            w = p.fontMetrics().horizontalAdvance(text) + 8
+            box = QRect(r.center().x() - w // 2, r.bottom() - 19, w, 16)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(0, 0, 0, 160))
+            p.drawRoundedRect(box, 5, 5)
+            p.setPen(QColor(theme.DARK["star"]))
+            p.drawText(box, Qt.AlignCenter, text)
 
 
 class Filmstrip(QListWidget):
@@ -75,19 +103,13 @@ class Filmstrip(QListWidget):
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setFocusPolicy(Qt.NoFocus)  # 키보드는 계속 캔버스/창 단축키로
         self.setFixedHeight(CELL.height() + SCROLLBAR + 6)
-        self.setStyleSheet(
-            "QListWidget{background:#1b1c1f;border:0;border-top:1px solid #333;padding-top:2px;}"
-            f"QScrollBar:horizontal{{height:{SCROLLBAR}px;background:transparent;margin:0 4px;}}"
-            "QScrollBar::handle:horizontal{background:#55575d;border-radius:4px;min-width:40px;}"
-            "QScrollBar::handle:horizontal:hover{background:#6c6e75;}"
-            "QScrollBar::add-line,QScrollBar::sub-line{width:0;}"
-            "QScrollBar::add-page,QScrollBar::sub-page{background:none;}")
 
         self._files: list[str] = []
         self._index: dict[str, int] = {}
         self._cache: dict[str, QIcon] = {}
         self._pending: set[str] = set()
-        self._placeholder = self._make_placeholder()
+        self._marks: dict[str, Mark] = {}
+        self.apply_theme()
         self._pool = QThreadPool(self)
         self._pool.setMaxThreadCount(2)  # 본 이미지 디코딩보다 우선하지 않게 적게
         self._sig = _Sig()
@@ -97,7 +119,34 @@ class Filmstrip(QListWidget):
         self.horizontalScrollBar().valueChanged.connect(lambda _v: self._timer.start())
         self.itemClicked.connect(lambda it: self.activated.emit(self.row(it)))
 
+    def apply_theme(self) -> None:
+        c = theme.colors()
+        self.setStyleSheet(
+            f"QListWidget{{background:{c['strip']};border:0;border-top:1px solid {c['strip_border']};padding-top:2px;}}"
+            f"QScrollBar:horizontal{{height:{SCROLLBAR}px;background:transparent;margin:0 4px;}}"
+            f"QScrollBar::handle:horizontal{{background:{c['scroll']};border-radius:4px;min-width:40px;}}"
+            f"QScrollBar::handle:horizontal:hover{{background:{c['scroll_hover']};}}"
+            "QScrollBar::add-line,QScrollBar::sub-line{width:0;}"
+            "QScrollBar::add-page,QScrollBar::sub-page{background:none;}")
+        old = getattr(self, "_placeholder", None)
+        self._placeholder = self._make_placeholder()
+        if old is not None:
+            for i in range(self.count()):
+                if self.item(i).icon().cacheKey() == old.cacheKey():
+                    self.item(i).setIcon(self._placeholder)
+
     # ------------------------------------------------------------ 외부 API
+    def set_marks(self, marks: dict[str, Mark]) -> None:
+        self._marks = dict(marks)
+        for i, p in enumerate(self._files):
+            self.item(i).setData(MARK_ROLE, self._marks.get(p, EMPTY))
+
+    def set_mark(self, path: str, mark: Mark) -> None:
+        self._marks[path] = mark
+        i = self._index.get(path)
+        if i is not None:
+            self.item(i).setData(MARK_ROLE, mark)
+
     def set_files(self, files: list[str], current: int = -1) -> None:
         if files == self._files:
             self.set_current(current)
@@ -112,6 +161,7 @@ class Filmstrip(QListWidget):
             it = QListWidgetItem(self._cache.get(p, self._placeholder), "")
             it.setToolTip(os.path.basename(p))
             it.setSizeHint(CELL)
+            it.setData(MARK_ROLE, self._marks.get(p, EMPTY))
             self.addItem(it)
         self.setUpdatesEnabled(True)
         self.set_current(current)
@@ -149,7 +199,7 @@ class Filmstrip(QListWidget):
         pm.fill(Qt.transparent)
         p = QPainter(pm)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(52, 53, 58))
+        p.setBrush(theme.qcolor("placeholder"))
         p.drawRoundedRect(8, 14, THUMB - 16, THUMB - 28, 6, 6)
         p.end()
         return QIcon(pm)

@@ -5,10 +5,12 @@ from PySide6.QtCore import QLineF, QPoint, QPointF, QRect, QRectF, QSize, Qt, Si
 from PySide6.QtGui import (QColor, QFont, QImage, QMovie, QPainter, QPen, QPixmap)
 from PySide6.QtWidgets import QWidget
 
+from . import theme
+from .i18n import N_, tr
+
 MIN_ZOOM, MAX_ZOOM = 0.02, 32.0
 ZOOM_STEP = 1.25
 NEAREST_FROM = 4.0          # 400% 이상은 픽셀 그대로
-BG = QColor(32, 33, 36)
 
 
 class ImageCanvas(QWidget):
@@ -21,11 +23,12 @@ class ImageCanvas(QWidget):
     annotateLine = Signal(QPointF, QPointF)
     annotatePoint = Signal(QPointF)
     toolChanged = Signal(str)   # "" = 도구 없음
+    viewChanged = Signal()      # 줌/이동 (비교 보기 동기화, v1.3)
 
     TOOL_HINTS = {
-        "mosaic": "가릴 영역을 드래그  ·  여러 번 가능  ·  Esc 끝내기",
-        "arrow": "시작점에서 끝점으로 드래그  ·  Esc 끝내기",
-        "text": "글자를 넣을 위치를 클릭  ·  Esc 끝내기",
+        "mosaic": N_("가릴 영역을 드래그  ·  여러 번 가능  ·  Esc 끝내기"),
+        "arrow": N_("시작점에서 끝점으로 드래그  ·  Esc 끝내기"),
+        "text": N_("글자를 넣을 위치를 클릭  ·  Esc 끝내기"),
     }
 
     def __init__(self, parent=None):
@@ -54,6 +57,8 @@ class ImageCanvas(QWidget):
         self.message = ""                      # 빈 화면/오류 안내
         self.overlay_lines: list[str] = []
         self.show_overlay = False
+        self.caption = ""                      # 비교 보기 하단 이름표
+        self.caption_color: QColor | None = None
 
     # ------------------------------------------------------------ 이미지 설정
     def set_image(self, img: QImage, keep_view: bool = False) -> None:
@@ -152,6 +157,7 @@ class ImageCanvas(QWidget):
             self._offset = anchor - img_pt * z
             self._clamp_offset()
         self.zoomChanged.emit(z)
+        self.viewChanged.emit()
         self.update()
 
     def _center(self) -> None:
@@ -164,6 +170,34 @@ class ImageCanvas(QWidget):
         x = (self.width() - w) / 2 if w <= self.width() else min(0, max(self.width() - w, x))
         y = (self.height() - h) / 2 if h <= self.height() else min(0, max(self.height() - h, y))
         self._offset = QPointF(x, y)
+
+    # ------------------------------------------------------------ 보기 상태 (비교 동기화)
+    def view_state(self) -> tuple[bool, float, float, float]:
+        """(맞춤 여부, 표시 폭 px, 화면 중심의 정규화 이미지 좌표 cx, cy).
+        해상도가 다른 두 이미지도 같은 부분이 같은 크기로 보이게 '표시 폭' 기준으로 맞춘다."""
+        if self._img.isNull():
+            return True, 0.0, 0.5, 0.5
+        c = self.to_image(QPointF(self.width() / 2, self.height() / 2))
+        return (self._fit, self._zoom * self._img.width(),
+                c.x() / self._img.width(), c.y() / self._img.height())
+
+    def set_view_state(self, state: tuple[bool, float, float, float]) -> None:
+        fit, disp_w, cx, cy = state
+        if self._img.isNull():
+            return
+        self.blockSignals(True)
+        try:
+            if fit or disp_w <= 0:
+                self.fit()
+            else:
+                self._fit = False
+                self._zoom = max(MIN_ZOOM, min(MAX_ZOOM, disp_w / self._img.width()))
+                center = QPointF(self.width() / 2, self.height() / 2)
+                self._offset = center - QPointF(cx * self._img.width(), cy * self._img.height()) * self._zoom
+                self._clamp_offset()
+        finally:
+            self.blockSignals(False)
+        self.update()
 
     # ------------------------------------------------------------ 좌표 변환
     def to_image(self, p: QPointF) -> QPointF:
@@ -296,6 +330,7 @@ class ImageCanvas(QWidget):
             self._drag_from = e.position().toPoint()
             self._offset += QPointF(d)
             self._clamp_offset()
+            self.viewChanged.emit()
             self.update()
 
     def mouseReleaseEvent(self, e) -> None:
@@ -334,7 +369,7 @@ class ImageCanvas(QWidget):
     # ------------------------------------------------------------ 그리기
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), BG)
+        p.fillRect(self.rect(), theme.qcolor("canvas"))
         if self._pix.isNull():
             self._paint_message(p)
             return
@@ -355,6 +390,8 @@ class ImageCanvas(QWidget):
             self._paint_tool(p)
         if self.show_overlay and self.overlay_lines:
             self._paint_overlay(p)
+        if self.caption:
+            self._paint_badge(p, self.caption, QPoint(self.width() // 2, self.height() - 24), self.caption_color)
 
     def _scaled_pixmap(self) -> QPixmap:
         if self._scaled is None or abs(self._scaled_zoom - self._zoom) > 1e-6:
@@ -368,7 +405,7 @@ class ImageCanvas(QWidget):
 
     def _paint_checker(self, p: QPainter, r: QRectF) -> None:
         tile = 10
-        light, dark = QColor(70, 70, 74), QColor(50, 50, 54)
+        light, dark = theme.qcolor("checker_light"), theme.qcolor("checker_dark")
         p.save()
         p.setClipRect(r)
         p.fillRect(r, dark)
@@ -384,7 +421,7 @@ class ImageCanvas(QWidget):
         shade = QColor(0, 0, 0, 140)
         if r.isEmpty():
             p.fillRect(target, QColor(0, 0, 0, 60))
-            hint = "드래그해서 자를 영역 선택  ·  Enter 적용  ·  Esc 취소"
+            hint = tr("드래그해서 자를 영역 선택  ·  Enter 적용  ·  Esc 취소")
             self._paint_badge(p, hint, QPoint(self.width() // 2, 30))
         else:
             wr = QRectF(self.to_widget(QPointF(r.topLeft())),
@@ -404,7 +441,7 @@ class ImageCanvas(QWidget):
                 p.drawLine(QPointF(wr.left(), y), QPointF(wr.right(), y))
             p.setPen(QPen(QColor(255, 255, 255), 1, Qt.DashLine))
             p.drawRect(wr)
-            self._paint_badge(p, f"{r.width()} × {r.height()}  ·  안쪽 드래그 = 이동  ·  Enter 적용",
+            self._paint_badge(p, tr("{w} × {h}  ·  안쪽 드래그 = 이동  ·  Enter 적용").format(w=r.width(), h=r.height()),
                               QPoint(self.width() // 2, 30))
         p.restore()
 
@@ -423,10 +460,10 @@ class ImageCanvas(QWidget):
                 p.drawLine(a, b)
                 p.setBrush(QColor(255, 80, 80))
                 p.drawEllipse(b, 5, 5)
-        self._paint_badge(p, self.TOOL_HINTS.get(self._tool, ""), QPoint(self.width() // 2, 30))
+        self._paint_badge(p, tr(self.TOOL_HINTS.get(self._tool, "")), QPoint(self.width() // 2, 30))
         p.restore()
 
-    def _paint_badge(self, p: QPainter, text: str, center: QPoint) -> None:
+    def _paint_badge(self, p: QPainter, text: str, center: QPoint, accent: QColor | None = None) -> None:
         f = QFont(self.font())
         f.setPointSizeF(f.pointSizeF() + 1)
         p.setFont(f)
@@ -435,6 +472,9 @@ class ImageCanvas(QWidget):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 170))
         p.drawRoundedRect(br, 8, 8)
+        if accent is not None:      # 색 라벨: 왼쪽 띠
+            p.setBrush(accent)
+            p.drawRoundedRect(QRect(br.left(), br.top(), 6, br.height()), 3, 3)
         p.setPen(QColor(240, 240, 240))
         p.drawText(br, Qt.AlignCenter, text)
 
@@ -452,8 +492,8 @@ class ImageCanvas(QWidget):
         p.restore()
 
     def _paint_message(self, p: QPainter) -> None:
-        text = self.message or "이미지를 여기로 끌어다 놓거나  Ctrl+O 로 여세요"
-        p.setPen(QColor(150, 150, 155))
+        text = self.message or tr("이미지를 여기로 끌어다 놓거나  Ctrl+O 로 여세요")
+        p.setPen(theme.qcolor("message"))
         f = QFont(self.font())
         f.setPointSizeF(f.pointSizeF() + 3)
         p.setFont(f)

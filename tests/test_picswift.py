@@ -4,15 +4,17 @@ import time
 import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+import re  # noqa: E402
 import tempfile  # noqa: E402
 os.environ["PICSWIFT_NO_UPDATE_CHECK"] = "1"   # 테스트 중 실제 네트워크 요청 금지
 os.environ["PICSWIFT_SETTINGS"] = os.path.join(tempfile.mkdtemp(prefix="picswift-test-"), "settings.ini")
+os.environ["PICSWIFT_DATA_DIR"] = tempfile.mkdtemp(prefix="picswift-data-")   # 별점 DB 격리
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import pytest  # noqa: E402
 from PIL import Image  # noqa: E402
 from PySide6.QtCore import QRect, Qt  # noqa: E402
-from PySide6.QtGui import QColor, QImage  # noqa: E402
+from PySide6.QtGui import QAction, QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox  # noqa: E402
 
 from picswift import edits, utils  # noqa: E402
@@ -663,3 +665,272 @@ def test_updater(monkeypatch):
     w._on_update_result({}, "404", True)                                         # 수동+실패 → 안내
     assert len(shown) == 2 and "9.9.9" in shown[0] and "확인할 수 없습니다" in shown[1]
     w.close()
+
+
+# ================================================================ v1.3
+from picswift import ratings, tone  # noqa: E402
+
+
+def _folder_window(folder, monkeypatch, index=1):
+    """첫 파일(broken.png)은 열 수 없으므로 목록을 기다린 뒤 index 번째로 이동."""
+    from picswift.window import MainWindow
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    w = MainWindow()
+    w.open_path(str(folder))
+    assert wait_for(lambda: len(w.files) >= 5)
+    w.go(index)
+    assert wait_for(lambda: w.session is not None and w.session.path == w.files[index])
+    return w
+
+
+def test_mark_store_and_filters(tmp_path):
+    st = ratings.MarkStore(str(tmp_path / "db"))
+    a, b, c = (str(tmp_path / n) for n in ("a.jpg", "b.jpg", "c.jpg"))
+    assert st.get(a) == ratings.EMPTY
+    st.set_rating(a, 4)
+    st.set_label(a, "red")
+    st.set_rating(b, 2)
+    assert st.get(a) == ratings.Mark(4, "red")
+    assert st.set_label(a, "red").label == ""          # 같은 라벨 = 해제
+    st.set_label(a, "green")
+    st.set_rating(b, 9)                                 # 범위 보정
+    assert st.get(b).rating == 5
+    st.set_rating(b, 0)
+    assert st.get(b).empty()
+    # 다시 열어도 유지 (캐시가 아닌 DB)
+    st.close()
+    st = ratings.MarkStore(str(tmp_path / "db"))
+    marks = st.get_many([a, b, c])
+    assert marks[a] == ratings.Mark(4, "green") and marks[c].empty()
+    m = ratings.matches
+    assert m(marks[a], "r3") and not m(marks[a], "r5") and m(marks[a], "label:green")
+    assert m(marks[c], "none") and not m(marks[a], "none") and m(marks[c], "all")
+    st.move(a, c)
+    assert st.get(a).empty() and st.get(c).rating == 4
+    assert ratings.filter_name("r3") == "★★★ 이상" and ratings.filter_name("r5") == "★★★★★"
+
+
+def test_collect_copy_and_move(tmp_path):
+    src = tmp_path / "src"
+    src.mkdir()
+    files = []
+    for n in ("x.jpg", "y.jpg"):
+        Image.new("RGB", (10, 10)).save(src / n)
+        files.append(str(src / n))
+    dest = tmp_path / "picked"
+    dest.mkdir()
+    Image.new("RGB", (10, 10)).save(dest / "x.jpg")           # 이름 충돌
+    st = ratings.MarkStore(str(tmp_path / "db"))
+    st.set_rating(files[0], 5)
+    res = ratings.collect(files[:1], str(dest), move=False, store=st)
+    assert not res.failed and res.done[0][1].endswith("x (2).jpg")
+    assert os.path.exists(files[0]) and st.get(res.done[0][1]).rating == 5
+    res = ratings.collect(files, str(dest), move=True, store=st)
+    assert len(res.done) == 2 and not os.path.exists(files[0])
+    moved = res.done[0][1]
+    assert st.get(files[0]).empty() and st.get(moved).rating == 5
+    res = ratings.collect([moved], str(dest), move=True)        # 이미 그 폴더 → 실패로 보고, 파일 그대로
+    assert res.failed and os.path.exists(moved)
+
+
+def test_window_rating_filter_flow(folder, monkeypatch):
+    w = _folder_window(folder, monkeypatch)
+    w.rating_actions[3].trigger()                     # Ctrl+3
+    w.label_actions[1].trigger()                      # Alt+1 빨강
+    assert w.current_mark() == ratings.Mark(3, "red")
+    assert "★★★" in w.st_mark.text()
+    w.go(3)
+    assert wait_for(lambda: w.session and w.session.path.endswith("img10.jpg"))
+    w.set_rating(5)
+    # 필터 ★3 이상 → 2장만
+    w.set_filter("r3")
+    assert [os.path.basename(p) for p in w.files] == ["img1.png", "img10.jpg"]
+    assert w.filter_box.currentData() == "r3"
+    # 필터 중 별점을 낮추면 목록에서 빠지고 다음 사진으로
+    assert wait_for(lambda: w.session and w.session.path.endswith("img10.jpg"))
+    w.set_rating(1)
+    assert wait_for(lambda: [os.path.basename(p) for p in w.files] == ["img1.png"])
+    assert wait_for(lambda: w.session and w.session.path.endswith("img1.png"))
+    # 폴더에 새 파일이 생겨도 필터 유지
+    Image.new("RGB", (30, 30)).save(folder / "new.png")
+    w._on_folder_changed()
+    assert [os.path.basename(p) for p in w.files] == ["img1.png"] and len(w._all_files) == 6
+    w.set_filter("label:red")
+    assert [os.path.basename(p) for p in w.files] == ["img1.png"]
+    w.set_filter("label:blue")
+    assert w.files == [] and w.session is None
+    w.set_filter("all")
+    assert wait_for(lambda: len(w.files) == 6 and w.filmstrip.count() == 6)
+    w.close()
+
+
+def test_compare_view_sync_and_swap(folder, monkeypatch):
+    w = _folder_window(folder, monkeypatch)
+    w.resize(1200, 800)
+    w.show()
+    # 편집 전후
+    w._edit(edits.rotate, 90)
+    w.toggle_compare("before")
+    assert w.compare_canvas.isVisible() and w.compare_toolbar.isVisible()
+    assert w.compare_canvas.image().size() == w.session.original.size() != w.session.image.size()
+    assert w.compare_canvas.caption == "원본"
+    w.undo()
+    assert w.canvas.caption.startswith("편집 후")
+    # 보기 동기화: 오른쪽을 확대하면 왼쪽도 같은 표시 폭/중심
+    w.canvas.zoom_in()
+    w.canvas.zoom_in()
+    l, r = w.compare_canvas.view_state(), w.canvas.view_state()
+    assert not l[0] and abs(l[1] - r[1]) < 0.5 and abs(l[2] - r[2]) < 0.01
+    # 두 사진 비교: 고정 후 넘기기, 좌우 바꾸기
+    w.session.dirty = False          # (저장 여부 질문 생략)
+    w.toggle_compare("pin")
+    assert w.compare_mode == "pin" and w._pin[0].endswith("img1.png")
+    w.step(1)
+    assert wait_for(lambda: w.session and w.session.path.endswith("img2.png"))
+    assert w.compare_canvas.caption.startswith("img1.png") and w.canvas.caption.startswith("img2.png")
+    w.swap_compare()
+    assert wait_for(lambda: w.session and w.session.path.endswith("img1.png"))
+    assert w._pin[0].endswith("img2.png")
+    w.escape()
+    assert not w.compare_mode and not w.compare_canvas.isVisible() and w.canvas.caption == ""
+    w.close()
+
+
+def test_tone_luts_and_histogram():
+    assert tone.levels_lut() == tone.IDENTITY
+    assert tone.curve_lut([(0, 0), (255, 255)]) == tone.IDENTITY
+    lv = tone.levels_lut(20, 200)
+    assert lv[20] == 0 and lv[200] == 255 and lv[110] in (127, 128)
+    assert tone.levels_lut(gamma=2.0)[64] > 64                      # 감마 > 1 = 밝게
+    assert tone.levels_lut(out_black=30, out_white=220)[0] == 30
+    # 단조 점 → 단조 곡선 (출렁임 없음), 점을 정확히 지남
+    lut = tone.curve_lut([(0, 0), (64, 20), (80, 200), (255, 255)])
+    assert all(lut[i] <= lut[i + 1] for i in range(255))
+    assert lut[64] == 20 and lut[80] == 200
+    img = make(100, 50, (100, 150, 200, 255))
+    h = tone.histogram(img)
+    assert h["r"][100] == 5000 and h["g"][150] == 5000 and sum(h["l"]) == 5000
+    assert tone.clipping(h) == (0.0, 0.0)
+    out = tone.apply_luts(img, rgb=tone.levels_lut(0, 200), r=[255 - i for i in range(256)])
+    c = out.pixelColor(0, 0)
+    assert (c.red(), c.green(), c.blue()) == (tone.levels_lut(0, 200)[155], 191, 255)
+    assert tone.apply_luts(img) is img
+    # 알파 보존
+    t = tone.apply_luts(make(4, 4, (10, 10, 10, 77)), rgb=tone.levels_lut(0, 128))
+    assert t.pixelColor(0, 0).alpha() == 77
+    g = _gradient()
+    b, w_ = tone.auto_levels(tone.histogram(g))
+    assert 0 <= b < w_ <= 255
+
+
+def test_tone_dialog_and_window(folder, monkeypatch):
+    from picswift.tonedialog import ToneDialog, gamma_from_slider
+    assert gamma_from_slider(0) == 1.0 and gamma_from_slider(100) == 4.0
+    dlg = ToneDialog(_gradient())
+    assert dlg.is_identity()
+    dlg.s_black.setValue(30)
+    dlg.curves["r"] = [(0, 0), (128, 180), (255, 255)]
+    luts = dlg.luts()
+    assert luts["rgb"][30] == 0 and luts["r"][128] == 180 and luts["g"] is None
+    dlg.reset()
+    assert dlg.is_identity()
+    dlg.s_white.setValue(10)                         # 흰점이 검정점보다 작아지지 않음
+    assert dlg.s_black.value() < dlg.s_white.value()
+    w = _window_with(str(folder / "img1.png"), monkeypatch)
+    w.show()
+    w.a_info.setChecked(True)
+    w.toggle_info()
+    assert wait_for(lambda: w.info_panel.histogram.hist)
+    before = w.session.image.pixelColor(0, 0)
+    monkeypatch.setattr(ToneDialog, "exec", lambda self: (self.s_black.setValue(100), 1)[1])
+    w.tone_dialog()
+    after = w.session.image.pixelColor(0, 0)
+    assert w.session.dirty and after != before and w.session.can_undo()
+    w.close()
+
+
+def test_theme_switch(folder, monkeypatch):
+    from picswift import theme
+    w = _folder_window(folder, monkeypatch)
+    w.set_theme("light")
+    assert theme.current() == "light" and app.palette().window().color().lightness() > 200
+    assert theme.colors()["strip"] in w.filmstrip.styleSheet()
+    w.set_theme("dark")
+    assert theme.current() == "dark" and app.palette().window().color().lightness() < 80
+    assert w.settings.value("theme") == "dark"
+    w.close()
+
+
+def test_english_ui(monkeypatch):
+    from picswift import i18n
+    from picswift.i18n import tr
+    i18n.set_language("en")
+    try:
+        assert tr("열기…") == "Open…"
+        assert ratings.filter_name("label:red") == "Label: Red"
+        from picswift.window import MainWindow
+        w = MainWindow()
+        titles = [a.text() for a in w.menuBar().actions()]
+        assert titles[0] == "&File" and not any(re.search("[가-힣]", t) for t in titles)
+        texts = [a.text() for a in w.findChildren(QAction)] + [a.toolTip() for a in w.findChildren(QAction)]
+        hangul = [t for t in texts if re.search("[가-힣]", t) and t != "한국어"]
+        assert not hangul, hangul[:5]
+        w.close()
+    finally:
+        i18n.set_language("ko")
+
+
+def _hangul_literals(path):
+    """docstring 과 tr()/N_() 인자 외의 한글 문자열 리터럴 (= 번역 누락)."""
+    import ast
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    ok_nodes, docs = set(), set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("tr", "N_"):
+            for a in node.args:
+                ok_nodes.update(id(n) for n in ast.walk(a))
+        if isinstance(node, (ast.Module, ast.FunctionDef, ast.ClassDef)) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                docs.add(id(first.value))
+    bad = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and re.search("[가-힣]", node.value):
+            if id(node) not in ok_nodes and id(node) not in docs and node.value not in ALLOWED_HANGUL:
+                bad.append((node.lineno, node.value))
+    return bad
+
+
+ALLOWED_HANGUL = {"한국어"}     # 언어 이름은 그 언어로 표시
+
+
+def _tr_keys(path):
+    import ast
+    keys = []
+    for node in ast.walk(ast.parse(open(path, encoding="utf-8").read())):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("tr", "N_") and node.args:
+            a = node.args[0]
+            if isinstance(a, ast.Constant) and isinstance(a.value, str):
+                keys.append((node.lineno, a.value))
+    return keys
+
+
+def test_translation_coverage():
+    import glob
+    import string
+    from picswift.i18n_en import EN
+    src = sorted(glob.glob(os.path.join(os.path.dirname(edits.__file__), "*.py")))
+    src = [p for p in src if not p.endswith("i18n_en.py")]
+    missing, untranslated = [], []
+    for p in src:
+        untranslated += [(os.path.basename(p), *x) for x in _hangul_literals(p)]
+        missing += [(os.path.basename(p), ln, k) for ln, k in _tr_keys(p)
+                    if re.search("[가-힣]", k) and k not in EN]
+    assert not untranslated, untranslated[:20]
+    assert not missing, missing[:20]
+    fmt = string.Formatter()
+    for k, v in EN.items():
+        names = lambda s: sorted(f for _, f, _, _ in fmt.parse(s) if f is not None)  # noqa: E731
+        assert names(k) == names(v), (k, v)
+        assert not re.search("[가-힣]", v), v
+        assert k.count("&") == v.count("&"), (k, v)       # 메뉴 가속키 유지

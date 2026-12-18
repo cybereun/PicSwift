@@ -1,11 +1,14 @@
-"""오른쪽 정보 패널: 파일 · 촬영(EXIF) · 위치."""
+"""오른쪽 정보 패널: 히스토그램 · 고르기 · 파일 · 촬영(EXIF) · 위치."""
 from __future__ import annotations
 
 import html
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QDockWidget, QLabel, QScrollArea
+from PySide6.QtWidgets import QDockWidget, QLabel, QScrollArea, QVBoxLayout, QWidget
 
+from . import theme
+from .histogram import HistogramWidget
+from .i18n import tr
 from .metadata import Info
 
 PANEL_WIDTH = 290
@@ -19,43 +22,78 @@ class InfoPanel(QDockWidget):
         self.closed.emit()
 
     def __init__(self, parent=None):
-        super().__init__("정보", parent)
+        super().__init__(tr("정보"), parent)
         self.setObjectName("info_panel")
         self.setAllowedAreas(Qt.LeftDockWidgetArea | Qt.RightDockWidgetArea)
         self.setFeatures(QDockWidget.DockWidgetClosable | QDockWidget.DockWidgetMovable)
+        self.histogram = HistogramWidget()
+        self.clip_label = QLabel()
         self.label = QLabel()
         self.label.setTextFormat(Qt.RichText)
         self.label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.label.setWordWrap(True)
         self.label.setOpenExternalLinks(True)      # "지도에서 보기" (사용자가 누를 때만 외부로 나감)
         self.label.setTextInteractionFlags(Qt.TextBrowserInteraction)
-        self.label.setContentsMargins(12, 10, 12, 10)
+        body = QWidget()
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(4)
+        lay.addWidget(self.histogram)
+        lay.addWidget(self.clip_label)
+        lay.addWidget(self.label, 1)
         area = QScrollArea()
         area.setWidgetResizable(True)
         area.setFrameShape(QScrollArea.NoFrame)
-        area.setWidget(self.label)
+        area.setWidget(body)
         self.setWidget(area)
         self.setMinimumWidth(PANEL_WIDTH)
+        self._last: tuple = ()
         self.show_empty()
 
-    def show_empty(self, text: str = "이미지를 열면 정보가 표시됩니다") -> None:
-        self.label.setText(f"<p style='color:#8a8a90'>{html.escape(text)}</p>")
+    def show_empty(self, text: str = "") -> None:
+        self._last = ("empty", text)
+        self.histogram.set_histogram({})
+        self.histogram.setVisible(False)
+        self.clip_label.setText("")
+        text = text or tr("이미지를 열면 정보가 표시됩니다")
+        self.label.setText(f"<p style='color:{theme.colors()['muted']}'>{html.escape(text)}</p>")
+
+    def show_histogram(self, hist: dict, clip: tuple[float, float] = (0.0, 0.0)) -> None:
+        self.histogram.setVisible(bool(hist))
+        self.histogram.set_histogram(hist)
+        dark, bright = clip
+        c = theme.colors()
+        warn = lambda v: c["warn"] if v >= 0.01 else c["muted"]   # noqa: E731 - 1% 이상이면 강조
+        self.clip_label.setText(
+            f"<span style='color:{warn(dark)}'>{tr('검정 잘림')} {dark * 100:.1f}%</span>&nbsp;&nbsp;&nbsp;"
+            f"<span style='color:{warn(bright)}'>{tr('흰색 잘림')} {bright * 100:.1f}%</span>" if hist else "")
 
     def show_info(self, info: Info, note: str = "") -> None:
+        self._last = ("info", info, note)
+        c = theme.colors()
         parts = []
         for title, rows in info.sections:
-            parts.append(f"<p style='margin:10px 0 4px 0;color:#8ab4f8;font-weight:600'>{html.escape(title)}</p>"
+            parts.append(f"<p style='margin:10px 0 4px 0;color:{c['accent']};font-weight:600'>{html.escape(title)}</p>"
                          "<table cellspacing='0' cellpadding='2' width='100%'>")
             for k, v in rows:
-                parts.append(f"<tr><td style='color:#9a9aa0;white-space:nowrap;padding-right:10px' valign='top'>"
+                parts.append(f"<tr><td style='color:{c['key']};white-space:nowrap;padding-right:10px' valign='top'>"
                              f"{html.escape(k)}</td><td>{html.escape(v)}</td></tr>")
             parts.append("</table>")
         if info.gps:
             lat, lon = info.gps
             url = f"https://www.openstreetmap.org/?mlat={lat:.6f}&mlon={lon:.6f}#map=16/{lat:.6f}/{lon:.6f}"
-            parts.append(f"<p><a style='color:#8ab4f8' href='{url}'>지도에서 보기 ↗</a></p>")
-        if len(info.sections) == 1:
-            parts.append("<p style='color:#8a8a90;margin-top:12px'>촬영 정보(EXIF)가 없는 이미지입니다.</p>")
+            parts.append(f"<p><a style='color:{c['accent']}' href='{url}'>{html.escape(tr('지도에서 보기 ↗'))}</a></p>")
+        if not info.has_exif:
+            parts.append(f"<p style='color:{c['muted']};margin-top:12px'>"
+                         f"{html.escape(tr('촬영 정보(EXIF)가 없는 이미지입니다.'))}</p>")
         if note:
-            parts.append(f"<p style='color:#f2b84b;margin-top:12px'>{html.escape(note)}</p>")
+            parts.append(f"<p style='color:{c['warn']};margin-top:12px'>{html.escape(note)}</p>")
         self.label.setText("".join(parts))
+
+    def apply_theme(self) -> None:
+        """테마가 바뀌면 마지막 내용을 새 색으로 다시 그린다."""
+        if self._last and self._last[0] == "info":
+            self.show_info(self._last[1], self._last[2])
+        elif self._last:
+            self.show_empty(self._last[1])
+        self.histogram.update()

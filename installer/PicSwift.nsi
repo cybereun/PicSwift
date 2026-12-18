@@ -147,5 +147,9 @@ Section "Uninstall"
   !insertmacro DelExt ".avif"
   DeleteRegKey HKCU "${UNINST}"
   DeleteRegKey HKCU "Software\${APP}"   ; 설치 경로 + 앱 설정(창 위치 등)
+  ; 별점·색 라벨 기록(v1.3)은 사용자 데이터 → 물어보고 지운다 (자동/무인 제거는 보존)
+  IfFileExists "$LOCALAPPDATA\${APP}\${APP}\marks.db" 0 +3
+    MessageBox MB_YESNO|MB_ICONQUESTION "사진 별점·색 라벨 기록도 삭제할까요?$\n(사진 파일은 지워지지 않습니다)" /SD IDNO IDNO +2
+    RMDir /r "$LOCALAPPDATA\${APP}\${APP}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
