@@ -5,7 +5,7 @@ from PySide6.QtCore import QLineF, QPoint, QPointF, QRect, QRectF, QSize, Qt, Si
 from PySide6.QtGui import (QColor, QFont, QImage, QMovie, QPainter, QPen, QPixmap)
 from PySide6.QtWidgets import QWidget
 
-from . import theme
+from . import edits, theme
 from .i18n import N_, tr
 
 MIN_ZOOM, MAX_ZOOM = 0.02, 32.0
@@ -23,12 +23,15 @@ class ImageCanvas(QWidget):
     annotateLine = Signal(QPointF, QPointF)
     annotatePoint = Signal(QPointF)
     toolChanged = Signal(str)   # "" = 도구 없음
+    textEditRequested = Signal(int)   # 글상자 더블클릭 → 내용 수정 (v1.3.1)
+    textsChanged = Signal()           # 글상자 이동·선택 변경
+    wheelStep = Signal(int)           # 휠 = 사진 넘기기 (+1 다음, -1 이전)
     viewChanged = Signal()      # 줌/이동 (비교 보기 동기화, v1.3)
 
     TOOL_HINTS = {
         "mosaic": N_("가릴 영역을 드래그  ·  여러 번 가능  ·  Esc 끝내기"),
         "arrow": N_("시작점에서 끝점으로 드래그  ·  Esc 끝내기"),
-        "text": N_("글자를 넣을 위치를 클릭  ·  Esc 끝내기"),
+        "text": N_("빈 곳 클릭 = 새 글상자  ·  끌기 = 이동  ·  더블클릭 = 수정  ·  Del = 삭제  ·  Esc 끝내기"),
     }
 
     def __init__(self, parent=None):
@@ -51,8 +54,16 @@ class ImageCanvas(QWidget):
         self._crop_ratio: float | None = None    # 가로/세로, None = 자유
         self._crop_move_from: QPointF | None = None
         self._tool = ""                          # "", "mosaic", "arrow", "text"
+        # 휠 동작 (v1.3.1): 기본은 사진 넘기기, wheel_zoom 이 켜져 있거나 Ctrl+휠이면 확대/축소
+        self.wheel_zoom = False
+        self._wheel_acc = 0
         self._tool_a: QPointF | None = None
         self._tool_b: QPointF | None = None
+        # 글상자 (v1.3.1): 텍스트 도구가 켜져 있는 동안은 사진에 새기지 않은 "떠 있는" 층.
+        # 끌어 옮기고, 더블클릭으로 고치고, Del 로 지울 수 있다. 다른 편집·저장 때 사진에 합쳐진다.
+        self.text_items: list[dict] = []
+        self.text_sel = -1
+        self._text_grab: QPointF | None = None   # 끌기 시작점과 글상자 원점의 차이
         self._movie: QMovie | None = None
         self.message = ""                      # 빈 화면/오류 안내
         self.overlay_lines: list[str] = []
@@ -232,12 +243,31 @@ class ImageCanvas(QWidget):
             self.set_crop_mode(False)
         self._tool = tool
         self._tool_a = self._tool_b = None
+        self._text_grab = None
+        if tool != "text":
+            self.text_sel = -1
         self.setCursor(Qt.CrossCursor if tool else Qt.ArrowCursor)
         self.toolChanged.emit(tool)
         self.update()
 
     def tool(self) -> str:
         return self._tool
+
+    # ------------------------------------------------------------ 글상자 (v1.3.1)
+    def text_at(self, p: QPointF) -> int:
+        """이미지 좌표 p 아래의 글상자 번호 (위에 그려진 것 우선), 없으면 -1."""
+        for i in range(len(self.text_items) - 1, -1, -1):
+            t = self.text_items[i]
+            if edits.text_rect(QPointF(t["pos"]), t["text"], t["size"]).contains(p):
+                return i
+        return -1
+
+    def take_texts(self) -> list[dict]:
+        """떠 있는 글상자를 모두 꺼낸다 (사진에 합치기 직전)."""
+        items, self.text_items, self.text_sel = self.text_items, [], -1
+        self._text_grab = None
+        self.update()
+        return items
 
     def set_crop_ratio(self, ratio: float | None) -> None:
         """ratio = 가로/세로 (None = 자유). 자르기 중이면 중앙에 새 영역을 만든다."""
@@ -281,13 +311,37 @@ class ImageCanvas(QWidget):
     def wheelEvent(self, e) -> None:
         if self._img.isNull():
             return
-        steps = e.angleDelta().y() / 120.0
-        if steps == 0:
+        dy = e.angleDelta().y()
+        if dy == 0:
             return
+        if not (self.wheel_zoom or e.modifiers() & Qt.ControlModifier):
+            # 터치패드처럼 잘게 들어오는 값은 모아서 한 칸(120)마다 한 장
+            if (self._wheel_acc > 0) != (dy > 0):
+                self._wheel_acc = 0
+            self._wheel_acc += dy
+            while abs(self._wheel_acc) >= 120:
+                up = self._wheel_acc > 0                       # 위로 굴리면 이전, 아래로 다음
+                self._wheel_acc -= 120 if up else -120
+                step = -1 if up else 1
+                self.wheelStep.emit(step)
+            return
+        steps = dy / 120.0
         self._fit = False
         self._set_zoom(self._zoom * (ZOOM_STEP ** steps), e.position())
 
     def mousePressEvent(self, e) -> None:
+        if e.button() == Qt.LeftButton and self._tool == "text":
+            p = self.to_image(e.position())
+            hit = self.text_at(p)
+            self.text_sel = hit
+            if hit >= 0:
+                self._text_grab = p - QPointF(self.text_items[hit]["pos"])
+                self.setCursor(Qt.ClosedHandCursor)
+            else:
+                self._tool_a = self._tool_b = self._clamp_to_image(p)
+            self.textsChanged.emit()
+            self.update()
+            return
         if e.button() == Qt.LeftButton and self._tool:
             self._tool_a = self._tool_b = self._clamp_to_image(self.to_image(e.position()))
             self.update()
@@ -307,6 +361,20 @@ class ImageCanvas(QWidget):
         super().mousePressEvent(e)
 
     def mouseMoveEvent(self, e) -> None:
+        if self._tool == "text":
+            p = self.to_image(e.position())
+            if self._text_grab is not None and 0 <= self.text_sel < len(self.text_items) \
+                    and e.buttons() & Qt.LeftButton:
+                item = self.text_items[self.text_sel]
+                r = edits.text_rect(QPointF(0, 0), item["text"], item["size"])
+                # 글상자가 사진 밖으로 완전히 나가지 않게 (최소 일부는 사진 안)
+                x = min(max(p.x() - self._text_grab.x(), -r.width() * 0.8), self._img.width() - r.width() * 0.2)
+                y = min(max(p.y() - self._text_grab.y(), -r.height() * 0.8), self._img.height() - r.height() * 0.2)
+                item["pos"] = QPointF(x, y)
+                self.update()
+                return
+            if not e.buttons():
+                self.setCursor(Qt.OpenHandCursor if self.text_at(p) >= 0 else Qt.CrossCursor)
         if self._tool and self._tool_a is not None and e.buttons() & Qt.LeftButton:
             self._tool_b = self._clamp_to_image(self.to_image(e.position()))
             self.update()
@@ -335,6 +403,11 @@ class ImageCanvas(QWidget):
 
     def mouseReleaseEvent(self, e) -> None:
         self._crop_move_from = None
+        if self._text_grab is not None and e.button() == Qt.LeftButton:
+            self._text_grab = None
+            self.setCursor(Qt.OpenHandCursor)
+            self.textsChanged.emit()
+            return
         if self._tool and self._tool_a is not None and e.button() == Qt.LeftButton:
             a, b = self._tool_a, self._tool_b or self._tool_a
             self._tool_a = self._tool_b = None
@@ -355,6 +428,12 @@ class ImageCanvas(QWidget):
         super().mouseReleaseEvent(e)
 
     def mouseDoubleClickEvent(self, e) -> None:
+        if self._tool == "text" and e.button() == Qt.LeftButton:
+            hit = self.text_at(self.to_image(e.position()))
+            if hit >= 0:
+                self.text_sel = hit
+                self.textEditRequested.emit(hit)
+            return
         if not self._crop_mode and not self._tool:
             self.doubleClicked.emit()
 
@@ -384,6 +463,8 @@ class ImageCanvas(QWidget):
             visible = target.intersected(QRectF(self.rect()))
             src = QRectF(self.to_image(visible.topLeft()), self.to_image(visible.bottomRight()))
             p.drawPixmap(visible, self._pix, src)
+        if self.text_items:
+            self._paint_texts(p)
         if self._crop_mode:
             self._paint_crop(p, target)
         if self._tool:
@@ -444,6 +525,32 @@ class ImageCanvas(QWidget):
             self._paint_badge(p, tr("{w} × {h}  ·  안쪽 드래그 = 이동  ·  Enter 적용").format(w=r.width(), h=r.height()),
                               QPoint(self.width() // 2, 30))
         p.restore()
+
+    def _paint_texts(self, p: QPainter) -> None:
+        p.save()
+        p.translate(self._offset)
+        p.scale(self._zoom, self._zoom)
+        for t in self.text_items:
+            edits.paint_text(p, QPointF(t["pos"]), t["text"], QColor(t["color"]), t["size"], t["box"])
+        p.restore()
+        if self._tool == "text":                      # 고칠 수 있는 글상자 표시
+            p.save()
+            p.setRenderHint(QPainter.Antialiasing)
+            for i, t in enumerate(self.text_items):
+                r = edits.text_rect(QPointF(t["pos"]), t["text"], t["size"])
+                wr = QRectF(self.to_widget(r.topLeft()), self.to_widget(r.bottomRight())).adjusted(-3, -3, 3, 3)
+                sel = i == self.text_sel
+                p.setBrush(Qt.NoBrush)
+                p.setPen(QPen(QColor(0, 0, 0, 160), 3 if sel else 1))
+                p.drawRect(wr)
+                p.setPen(QPen(theme.qcolor("accent") if sel else QColor(255, 255, 255, 200), 2 if sel else 1, Qt.DashLine))
+                p.drawRect(wr)
+                if sel:
+                    p.setPen(Qt.NoPen)
+                    p.setBrush(theme.qcolor("accent"))
+                    for c in (wr.topLeft(), wr.topRight(), wr.bottomLeft(), wr.bottomRight()):
+                        p.drawRect(QRectF(c.x() - 3, c.y() - 3, 6, 6))
+            p.restore()
 
     def _paint_tool(self, p: QPainter) -> None:
         p.save()

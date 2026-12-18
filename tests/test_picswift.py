@@ -548,9 +548,10 @@ def test_window_annotate_flow(folder, monkeypatch):
     assert w.canvas.tool() == "mosaic" and w.tool_toolbar.isVisible()
     w.canvas.annotateRect.emit(QRect(5, 5, 40, 30))
     w.canvas.annotateLine.emit(QPointF(0, 0), QPointF(60, 40))   # 다른 도구 신호도 각각 한 단계
-    w.canvas.annotatePoint.emit(QPointF(10, 10))
-    assert len(w.session._undo) == 3 and w.session.dirty
-    w.undo(); w.undo(); w.undo()
+    w.canvas.annotatePoint.emit(QPointF(10, 10))                  # 글상자는 아직 떠 있는 층
+    assert len(w.session._undo) == 2 and w.session.dirty and len(w.canvas.text_items) == 1
+    w.undo(); w.undo(); w.undo()                                   # 글상자 → 화살표 → 모자이크 순서
+    assert not w.canvas.text_items
     assert w.session.image == orig
     w.escape()
     assert w.canvas.tool() == "" and not w.tool_toolbar.isVisible() and not w.a_mosaic.isChecked()
@@ -996,3 +997,100 @@ def test_translation_coverage():
         assert names(k) == names(v), (k, v)
         assert not re.search("[가-힣]", v), v
         assert k.count("&") == v.count("&"), (k, v)       # 메뉴 가속키 유지
+
+
+def test_text_box_move_edit_delete(folder, monkeypatch):
+    """글상자: 넣은 뒤에도 끌어 옮기고, 더블클릭으로 고치고, Del 로 지우고, 다른 편집 때 사진에 합쳐진다."""
+    from PySide6.QtTest import QTest
+    from PySide6.QtCore import QPoint
+    answers = ["첫 글", "고친 글"]
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", staticmethod(lambda *a, **k: (answers.pop(0), True)))
+    w = _folder_window(folder, monkeypatch)
+    w.resize(900, 600)
+    w.show()
+    c = w.canvas
+    orig = w.session.image
+    w.a_text.trigger()
+    c.fit()
+    QTest.qWait(30)
+    at = lambda x, y: c.to_widget(QPointF(x, y)).toPoint()               # noqa: E731
+    QTest.mouseClick(c, Qt.LeftButton, Qt.NoModifier, at(10, 10))      # 빈 곳 → 새 글상자
+    assert len(c.text_items) == 1 and c.text_sel == 0
+    assert w.session.image == orig and "[*]" in w.windowTitle() and w.isWindowModified()
+    r0 = edits.text_rect(c.text_items[0]["pos"], "첫 글", c.text_items[0]["size"])
+
+    # 끌어서 옮기기
+    start = at(r0.center().x(), r0.center().y())
+    QTest.mousePress(c, Qt.LeftButton, Qt.NoModifier, start)
+    QTest.mouseMove(c, start + QPoint(60, 40))
+    QTest.mouseRelease(c, Qt.LeftButton, Qt.NoModifier, start + QPoint(60, 40))
+    moved = c.text_items[0]["pos"]
+    assert moved.x() > r0.x() + 10 and moved.y() > r0.y() + 10 and len(c.text_items) == 1
+
+    # 더블클릭 → 내용 수정, 색·크기 바꾸면 선택한 글상자에 적용
+    r1 = edits.text_rect(moved, "첫 글", c.text_items[0]["size"])
+    c.textEditRequested.emit(c.text_at(r1.center()))
+    assert c.text_items[0]["text"] == "고친 글"
+    old = c.text_items[0]["size"]
+    w.size_box.setCurrentIndex(len(SIZES_W()) - 1)
+    assert c.text_items[0]["size"] > old
+
+    # Del 은 파일이 아니라 선택한 글상자를 지운다
+    deleted = []
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: deleted.append(1) or QMessageBox.No))
+    w.a_delete.trigger()
+    assert not c.text_items and not deleted and os.path.exists(w.session.path)
+
+    # 다시 넣고 → 다른 도구로 바꾸면 사진에 새겨짐 (실행취소 1단계)
+    answers.append("남길 글")
+    QTest.mouseClick(c, Qt.LeftButton, Qt.NoModifier, at(20, 20))
+    assert len(c.text_items) == 1
+    w.a_arrow.trigger()
+    assert not c.text_items and w.session.image != orig and len(w.session._undo) == 1
+    w.undo()
+    assert w.session.image == orig
+    w.session.dirty = False
+    w.close()
+
+
+def SIZES_W():
+    from picswift.window import SIZES
+    return SIZES
+
+
+def test_wheel_flips_photos_unless_zoom_checked(folder, monkeypatch):
+    from PySide6.QtCore import QPoint as P
+    from PySide6.QtGui import QWheelEvent
+    w = _folder_window(folder, monkeypatch)
+    w.resize(900, 600)
+    w.show()
+    c = w.canvas
+
+    def wheel(dy, mods=Qt.NoModifier):
+        pos = QPointF(c.width() / 2, c.height() / 2)
+        ev = QWheelEvent(pos, c.mapToGlobal(pos), P(0, 0), P(0, dy), Qt.NoButton, mods, Qt.NoScrollPhase, False)
+        QApplication.sendEvent(c, ev)
+
+    assert not w.zoom_check.isChecked() and not c.wheel_zoom              # 기본: 사진 넘기기
+    i, z = w.index, c.zoom
+    wheel(-120)                                                            # 아래로 → 다음 사진
+    assert w.index == i + 1
+    wheel(120)
+    assert w.index == i
+    wheel(-40); wheel(-40)                                                 # 터치패드: 모아서 한 칸
+    assert w.index == i
+    wheel(-40)
+    assert w.index == i + 1
+    assert wait_for(lambda: w.session is not None)
+    z = c.zoom
+    wheel(120, Qt.ControlModifier)                                         # Ctrl+휠은 항상 확대
+    assert c.zoom > z and w.index == i + 1
+
+    w.zoom_check.setChecked(True)                                          # 확대 체크 → 휠 = 확대/축소
+    assert w.a_wheel_zoom.isChecked() and c.wheel_zoom and w.settings.value("wheel_zoom") == "true"
+    z = c.zoom
+    wheel(-120)
+    assert c.zoom < z and w.index == i + 1
+    w.a_wheel_zoom.trigger()                                               # 메뉴/단축키(Z)와 체크 상자 동기화
+    assert not w.zoom_check.isChecked() and not c.wheel_zoom
+    w.close()

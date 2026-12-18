@@ -5,7 +5,7 @@ import math
 from typing import Callable
 
 from PySide6.QtCore import QLineF, QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen, QPolygonF, QTransform
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QImage, QPainter, QPen, QPolygonF, QTransform
 
 MAX_UNDO_STEPS = 30
 MAX_UNDO_BYTES = 1024 * 1024 * 1024  # 1GB
@@ -232,23 +232,36 @@ def draw_arrow(img: QImage, p1: QPointF, p2: QPointF, color: QColor, width: int)
     return out
 
 
-def draw_text(img: QImage, pos: QPointF, text: str, color: QColor, size: int, box: bool = True) -> QImage:
-    if not text.strip():
-        return img
-    out = _paintable(img)
-    p = QPainter(out)
-    p.setRenderHint(QPainter.Antialiasing)
-    p.setRenderHint(QPainter.TextAntialiasing)
+def _text_font(size: int) -> QFont:
     font = QFont()
     font.setPixelSize(max(6, size))
     font.setBold(True)
-    p.setFont(font)
-    fm = p.fontMetrics()
+    return font
+
+
+def text_rect(pos: QPointF, text: str, size: int) -> QRectF:
+    """글상자 영역 (이미지 좌표). 미리보기·끌어 옮기기·최종 그리기가 같은 값을 쓴다."""
+    fm = QFontMetricsF(_text_font(size))
     lines = text.splitlines() or [text]
     w = max(fm.horizontalAdvance(s) for s in lines)
     h = fm.height() * len(lines)
     pad = round(size * 0.35)
-    rect = QRectF(pos.x(), pos.y(), w + pad * 2, h + pad * 2)
+    return QRectF(pos.x(), pos.y(), w + pad * 2, h + pad * 2)
+
+
+def paint_text(p: QPainter, pos: QPointF, text: str, color: QColor, size: int, box: bool = True) -> None:
+    """painter 는 이미지 좌표계여야 한다 (화면 미리보기는 줌/이동 변환을 걸고 호출)."""
+    if not text.strip():
+        return
+    p.save()
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.TextAntialiasing)
+    font = _text_font(size)
+    p.setFont(font)
+    fm = QFontMetricsF(font)
+    lines = text.splitlines() or [text]
+    pad = round(size * 0.35)
+    rect = text_rect(pos, text, size)
     if box:  # 반투명 배경: 사진 위 어디서나 읽히게
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 150) if color.lightness() > 110 else QColor(255, 255, 255, 190))
@@ -256,5 +269,22 @@ def draw_text(img: QImage, pos: QPointF, text: str, color: QColor, size: int, bo
     p.setPen(color)
     for i, s in enumerate(lines):
         p.drawText(QPointF(pos.x() + pad, pos.y() + pad + fm.ascent() + i * fm.height()), s)
+    p.restore()
+
+
+def draw_text(img: QImage, pos: QPointF, text: str, color: QColor, size: int, box: bool = True) -> QImage:
+    return draw_texts(img, [{"pos": pos, "text": text, "color": color, "size": size, "box": box}])
+
+
+def draw_texts(img: QImage, items: list) -> QImage:
+    """글상자 여러 개를 한 번에 사진에 새긴다 (실행취소 1단계).
+    item = {"pos": QPointF, "text": str, "color": QColor, "size": int, "box": bool}"""
+    items = [t for t in items if t["text"].strip()]
+    if not items:
+        return img
+    out = _paintable(img)
+    p = QPainter(out)
+    for t in items:
+        paint_text(p, QPointF(t["pos"]), t["text"], QColor(t["color"]), t["size"], t["box"])
     p.end()
     return out

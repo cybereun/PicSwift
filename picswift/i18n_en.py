@@ -205,7 +205,6 @@ EN: dict[str, str] = {
     "넣을 글자 (여러 줄 가능):": "Text (multiple lines allowed):",
     "가릴 영역을 드래그  ·  여러 번 가능  ·  Esc 끝내기": "Drag over the area to hide  ·  repeat as needed  ·  Esc to finish",
     "시작점에서 끝점으로 드래그  ·  Esc 끝내기": "Drag from start to end  ·  Esc to finish",
-    "글자를 넣을 위치를 클릭  ·  Esc 끝내기": "Click where the text goes  ·  Esc to finish",
     "드래그해서 자를 영역 선택  ·  Enter 적용  ·  Esc 취소": "Drag to select the crop area  ·  Enter apply  ·  Esc cancel",
     "{w} × {h}  ·  안쪽 드래그 = 이동  ·  Enter 적용": "{w} × {h}  ·  drag inside = move  ·  Enter apply",
     "이미지를 여기로 끌어다 놓거나  Ctrl+O 로 여세요": "Drop an image here or press  Ctrl+O  to open one",
@@ -268,6 +267,15 @@ EN: dict[str, str] = {
     "프로그램을 닫으면 {latest} 버전이 설치됩니다": "Version {latest} will be installed when you close PicSwift",
     "업데이트를 시작하지 못했습니다:\n{err}": "Could not start the update:\n{err}",
     "☰ 도구 모음": "☰ Toolbar",
+    "텍스트 수정": "Edit text",
+    "휠로 확대/축소": "Zoom with mouse wheel",
+    "켜면 마우스 휠로 확대/축소, 끄면 휠로 사진 넘기기 (Ctrl+휠은 항상 확대)":
+        "On: the wheel zooms. Off: the wheel flips photos (Ctrl+wheel always zooms)",
+    "🔍 확대": "🔍 Zoom",
+    "휠: 확대/축소": "Wheel: zoom",
+    "휠: 사진 넘기기": "Wheel: next/previous photo",
+    "빈 곳 클릭 = 새 글상자  ·  끌기 = 이동  ·  더블클릭 = 수정  ·  Del = 삭제  ·  Esc 끝내기":
+        "Click empty space = new text  ·  Drag = move  ·  Double-click = edit  ·  Del = delete  ·  Esc to finish",
     "도구 모음 보이기/숨기기": "Show or hide the toolbar",
     "나중에": "Later",
     "이 버전 건너뛰기": "Skip this version",

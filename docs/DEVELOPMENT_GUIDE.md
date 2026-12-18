@@ -316,6 +316,10 @@ apply(fn, *args)  : undo에 현재 상태 push → image = fn(image, *args) → 
   `/RESTART` 면 설치 후 앱 다시 실행. 사용자 단위 설치라 관리자 권한(UAC) 없이 진행.
 - **소개 페이지 버전**: release.yml 이 릴리스 후 pages.yml 을 다시 실행 → `site/latest.json` 생성.
   app.js 는 latest.json 과 GitHub API(캐시 없음)를 모두 읽고 더 높은 버전을 표시 → API 요청 한도·브라우저 캐시와 무관.
+- **글상자 층**: 텍스트 도구 중엔 `canvas.text_items` 에 떠 있음(이미지 좌표). 그리기는 `edits.paint_text` 하나로
+  미리보기·최종 결과 동일. `flush_texts()` 가 `_edit`·저장·도구 변경·이동·대화상자 전에 `edits.draw_texts` 로 합침.
+  Del 은 선택한 글상자가 있으면 파일 삭제 대신 글상자 삭제, 실행취소는 떠 있는 글상자부터.
+- **휠**: 기본 = 사진 넘기기(120 단위 누적, 터치패드 대응), `wheel_zoom`(🔍 확대 / Z) 또는 Ctrl = 커서 기준 확대.
 - **화면**: 제목 `파일 — PicSwift 1.3.1`, 도구 모음은 기본 숨김(메뉴 막대 오른쪽 ☰ / Ctrl+T, 상태 저장).
 
 ## 15. 로드맵 (차기 버전 후보)

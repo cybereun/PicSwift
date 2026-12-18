@@ -4,7 +4,7 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import QByteArray, QFileSystemWatcher, Qt, QTimer, QUrl
+from PySide6.QtCore import QByteArray, QFileSystemWatcher, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QGuiApplication, QImage, QImageWriter,
                            QKeySequence, QPainter)
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFileDialog, QInputDialog, QLabel,
@@ -87,6 +87,8 @@ class MainWindow(QMainWindow):
         self.canvas.cropModeChanged.connect(self._on_crop_mode)
         self.canvas.viewChanged.connect(lambda: self._sync_view(self.canvas, self.compare_canvas))
         self.compare_canvas.viewChanged.connect(lambda: self._sync_view(self.compare_canvas, self.canvas))
+        for c in (self.canvas, self.compare_canvas):
+            c.wheelStep.connect(self.step)
 
         self.slideshow = QTimer(self, interval=SLIDESHOW_MS)
         self.slideshow.timeout.connect(lambda: self.step(1, wrap=True))
@@ -171,6 +173,9 @@ class MainWindow(QMainWindow):
         self.a_full = A(tr("전체 화면"), self.toggle_fullscreen, ["F11", "Return", "Enter"])
         self.a_esc = A(tr("나가기"), self.escape, ["Esc"])
         self.a_info = A(tr("정보 패널"), self.toggle_info, ["I"])
+        self.a_wheel_zoom = A(tr("휠로 확대/축소"), self.toggle_wheel_zoom, ["Z"],
+                              tip=tr("켜면 마우스 휠로 확대/축소, 끄면 휠로 사진 넘기기 (Ctrl+휠은 항상 확대)"))
+        self.a_wheel_zoom.setCheckable(True)
         self.a_info.setCheckable(True)
         self.a_strip = A(tr("필름스트립"), self.toggle_filmstrip, ["T"])
         self.a_strip.setCheckable(True)
@@ -269,7 +274,7 @@ class MainWindow(QMainWindow):
                        self.a_delete, None, self.a_quit],
             N_("보기(&V)"): [self.a_prev, self.a_next, self.a_first, self.a_last, None, self.a_fit,
                        self.a_100, self.a_zin, self.a_zout, None, self.a_compare_before, self.a_compare_pin,
-                       self.a_compare_swap, None, self.a_full, self.a_slide, self.a_toolbar, self.a_info, self.a_strip],
+                       self.a_compare_swap, None, self.a_full, self.a_slide, self.a_toolbar, self.a_wheel_zoom, self.a_info, self.a_strip],
             N_("편집(&E)"): [self.a_undo, self.a_redo, None, self.a_rot_l, self.a_rot_r, self.a_flip_h,
                        self.a_flip_v, None, self.a_crop, self.a_resize, None, self.a_adjust, self.a_tone,
                        self.a_gray, self.a_blur, self.a_sharp, None,
@@ -355,6 +360,11 @@ class MainWindow(QMainWindow):
         self.filter_box.setToolTip(tr("필터: 별점·라벨로 보이는 사진 거르기"))
         self.filter_box.currentIndexChanged.connect(lambda i: self.set_filter(self.filter_box.itemData(i)))
         self.statusBar().addWidget(self.st_left, 1)
+        self.zoom_check = QCheckBox(tr("🔍 확대"))
+        self.zoom_check.setFocusPolicy(Qt.NoFocus)
+        self.zoom_check.setToolTip(self.a_wheel_zoom.toolTip())
+        self.zoom_check.toggled.connect(lambda on: on != self.a_wheel_zoom.isChecked() and self.a_wheel_zoom.trigger())
+        self.statusBar().addPermanentWidget(self.zoom_check)
         self.statusBar().addPermanentWidget(self.st_mark)
         self.statusBar().addPermanentWidget(self.filter_box)
         self.statusBar().addPermanentWidget(self.st_right)
@@ -425,6 +435,9 @@ class MainWindow(QMainWindow):
         for w in (self.mosaic_style, self.strength, self.size_box):
             w.currentIndexChanged.connect(lambda _i: self._save_tool_settings())
         self.text_box.toggled.connect(lambda _b: self._save_tool_settings())
+        # 선택된 글상자가 있으면 색·크기·배경 바꾸기가 그 글상자에 바로 적용
+        self.size_box.currentIndexChanged.connect(lambda _i: self._restyle_text())
+        self.text_box.toggled.connect(lambda _b: self._restyle_text())
         t.addSeparator()
         t.addAction(self._act(tr("✔ 끝내기"), lambda: self.canvas.set_tool(""), tip=tr("도구 끝내기 (Esc)")))
         self.addToolBar(t)
@@ -434,6 +447,8 @@ class MainWindow(QMainWindow):
         self.canvas.annotateRect.connect(self._apply_mosaic)
         self.canvas.annotateLine.connect(self._apply_arrow)
         self.canvas.annotatePoint.connect(self._apply_text)
+        self.canvas.textEditRequested.connect(self._edit_text)
+        self.canvas.textsChanged.connect(self._on_texts_changed)
 
     def _restore(self) -> None:
         geo = self.settings.value("geometry")
@@ -444,6 +459,12 @@ class MainWindow(QMainWindow):
         self.a_auto_update.setChecked(self._flag("auto_update", True))
         self.a_auto_install.setChecked(self._flag("auto_install", True))
         self.a_toolbar.setChecked(self._flag("toolbar", False))
+        self.a_wheel_zoom.setChecked(self._flag("wheel_zoom", False))
+        for c in (self.canvas, self.compare_canvas):
+            c.wheel_zoom = self.a_wheel_zoom.isChecked()
+        self.zoom_check.blockSignals(True)
+        self.zoom_check.setChecked(self.a_wheel_zoom.isChecked())
+        self.zoom_check.blockSignals(False)
         self.toolbar.setVisible(self.a_toolbar.isChecked())
         self.a_keep_meta.setChecked(self._flag("keep_meta", True))
         self.a_strip_gps.setChecked(self._flag("strip_gps", False))
@@ -547,6 +568,7 @@ class MainWindow(QMainWindow):
     def _load_index(self, i: int) -> None:
         self.index = i
         self.filmstrip.set_current(i)
+        self.canvas.take_texts()
         self.session = None
         self._load_started = time.perf_counter()
         self.st_left.setText(tr("불러오는 중… {name}").format(name=os.path.basename(self.files[i])))
@@ -594,6 +616,8 @@ class MainWindow(QMainWindow):
     def _edit(self, fn, *args, keep_view: bool = False) -> None:
         if not self.session:
             return
+        if fn is not edits.draw_texts:
+            self.flush_texts()
         if self.canvas.is_animated():
             self.statusBar().showMessage(tr("애니메이션은 현재 프레임 기준 정지 이미지로 편집됩니다"), 3000)
         QGuiApplication.setOverrideCursor(Qt.WaitCursor)
@@ -615,11 +639,18 @@ class MainWindow(QMainWindow):
         self._update_actions()
 
     def undo(self) -> None:
+        if self.canvas.text_items:                 # 아직 새기지 않은 글상자: 마지막 것부터 취소
+            self.canvas.text_items.pop()
+            self.canvas.text_sel = -1
+            self.canvas.update()
+            self._on_texts_changed()
+            return
         if self.session and self.session.can_undo():
             self.canvas.set_image(self.session.undo())
             self._after_edit()
 
     def redo(self) -> None:
+        self.flush_texts()
         if self.session and self.session.can_redo():
             self.canvas.set_image(self.session.redo())
             self._after_edit()
@@ -630,6 +661,7 @@ class MainWindow(QMainWindow):
             self.canvas.setFocus()
 
     def resize_dialog(self) -> None:
+        self.flush_texts()
         if not self.session:
             return
         from .dialogs import ResizeDialog
@@ -644,6 +676,7 @@ class MainWindow(QMainWindow):
         BatchDialog(list(self.files), folder, self.settings, self).exec()
 
     def adjust_dialog(self) -> None:
+        self.flush_texts()
         if not self.session:
             return
         from .dialogs import AdjustDialog
@@ -655,6 +688,7 @@ class MainWindow(QMainWindow):
 
     # ================================================================ 저장 / 파일
     def save(self) -> bool:
+        self.flush_texts()
         if not self.session:
             return False
         path = self.session.path
@@ -669,6 +703,7 @@ class MainWindow(QMainWindow):
         return self._write(path, fmt)
 
     def save_as(self) -> bool:
+        self.flush_texts()
         if not self.session:
             return False
         cur = self.session.path or os.path.join(self._last_dir(), "image.png")
@@ -749,6 +784,12 @@ class MainWindow(QMainWindow):
         return False, writer.errorString()
 
     def delete_current(self) -> None:
+        if self.canvas.tool() == "text" and self.canvas.text_sel >= 0:   # Del = 선택한 글상자 지우기
+            del self.canvas.text_items[self.canvas.text_sel]
+            self.canvas.text_sel = -1
+            self.canvas.update()
+            self._on_texts_changed()
+            return
         if not self.files or not self.session or not self.session.path:
             return
         path = self.files[self.index]
@@ -783,6 +824,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr("경로를 복사했습니다"), 1500)
 
     def copy_image(self) -> None:
+        self.flush_texts()
         if self.session:
             QGuiApplication.clipboard().setImage(self.session.image)
             self.statusBar().showMessage(tr("이미지를 클립보드에 복사했습니다"), 1500)
@@ -821,7 +863,10 @@ class MainWindow(QMainWindow):
             self.toggle_info()
 
     def escape(self) -> None:
-        if self.canvas.tool():
+        if self.canvas.tool() == "text" and self.canvas.text_sel >= 0:   # 먼저 선택만 해제
+            self.canvas.text_sel = -1
+            self.canvas.update()
+        elif self.canvas.tool():
             self.canvas.set_tool("")
         elif self.canvas.crop_mode():
             self.canvas.set_crop_mode(False)
@@ -961,6 +1006,7 @@ class MainWindow(QMainWindow):
             self.toggle_compare("before" if self.session and self.session.dirty else "pin")
 
     def toggle_compare(self, mode: str) -> None:
+        self.flush_texts()
         if mode and (not self.session or mode == self.compare_mode):
             mode = ""
         if mode == "pin":
@@ -1027,6 +1073,7 @@ class MainWindow(QMainWindow):
 
     def swap_compare(self) -> None:
         """두 사진 비교: 왼쪽(고정)과 오른쪽(현재)을 맞바꾼다."""
+        self.flush_texts()
         if self.compare_mode != "pin" or not self._pin or not self.session:
             return
         old_path, _old_img = self._pin
@@ -1058,6 +1105,7 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------------------- 색: 레벨 · 커브 (v1.3)
     def tone_dialog(self) -> None:
+        self.flush_texts()
         if not self.session:
             return
         from .tonedialog import ToneDialog
@@ -1311,6 +1359,16 @@ class MainWindow(QMainWindow):
         except OSError as e:
             QMessageBox.warning(self, APP, tr("업데이트를 시작하지 못했습니다:\n{err}").format(err=e))
 
+    def toggle_wheel_zoom(self) -> None:
+        on = self.a_wheel_zoom.isChecked()
+        self._save_flag("wheel_zoom", self.a_wheel_zoom)
+        for c in (self.canvas, self.compare_canvas):
+            c.wheel_zoom = on
+        self.zoom_check.blockSignals(True)
+        self.zoom_check.setChecked(on)
+        self.zoom_check.blockSignals(False)
+        self.statusBar().showMessage(tr("휠: 확대/축소") if on else tr("휠: 사진 넘기기"), 1500)
+
     def toggle_toolbar(self) -> None:
         on = self.a_toolbar.isChecked()
         self._save_flag("toolbar", self.a_toolbar)
@@ -1324,6 +1382,8 @@ class MainWindow(QMainWindow):
         self.canvas.setFocus()
 
     def _on_tool_changed(self, tool: str) -> None:
+        if tool != "text":
+            self.flush_texts()
         for a, key in ((self.a_mosaic, "mosaic"), (self.a_arrow, "arrow"), (self.a_text, "text")):
             a.setChecked(tool == key)
         show = {"mosaic": {"style", "strength"}, "arrow": {"color", "size"},
@@ -1340,6 +1400,7 @@ class MainWindow(QMainWindow):
             self.tool_color = c
             self._update_color_btn()
             self._save_tool_settings()
+            self._restyle_text()
 
     def _update_color_btn(self) -> None:
         self.color_btn.setText("      ")
@@ -1373,15 +1434,74 @@ class MainWindow(QMainWindow):
             width = max(1, round(edits.default_sizes(self.session.image)["line"] * k))
             self._edit(edits.draw_arrow, a, b, QColor(self.tool_color), width, keep_view=True)
 
+    def _text_size(self) -> int:
+        k = SIZES[self.size_box.currentIndex()][1]
+        return max(8, round(edits.default_sizes(self.session.image)["text"] * k))
+
+    def _ask_text(self, title: str, current: str = "") -> tuple[str, bool]:
+        return QInputDialog.getMultiLineText(self, title, tr("넣을 글자 (여러 줄 가능):"), current)
+
     def _apply_text(self, pos) -> None:
+        """빈 곳 클릭 → 새 글상자 (사진에 새기기 전까지 이동·수정 가능)."""
         if not self.session:
             return
-        text, ok = QInputDialog.getMultiLineText(self, tr("텍스트 넣기"), tr("넣을 글자 (여러 줄 가능):"))
+        text, ok = self._ask_text(tr("텍스트 넣기"))
         if ok and text.strip():
-            k = SIZES[self.size_box.currentIndex()][1]
-            size = max(8, round(edits.default_sizes(self.session.image)["text"] * k))
-            self._edit(edits.draw_text, pos, text, QColor(self.tool_color), size, self.text_box.isChecked(),
-                       keep_view=True)
+            self.canvas.text_items.append({"pos": QPointF(pos), "text": text, "color": QColor(self.tool_color),
+                                           "size": self._text_size(), "box": self.text_box.isChecked()})
+            self.canvas.text_sel = len(self.canvas.text_items) - 1
+            self.canvas.update()
+            self._on_texts_changed()
+
+    def _edit_text(self, i: int) -> None:
+        if not 0 <= i < len(self.canvas.text_items):
+            return
+        item = self.canvas.text_items[i]
+        text, ok = self._ask_text(tr("텍스트 수정"), item["text"])
+        if not ok:
+            return
+        if text.strip():
+            item["text"] = text
+        else:                                           # 글자를 다 지우면 글상자 삭제
+            del self.canvas.text_items[i]
+            self.canvas.text_sel = -1
+        self.canvas.update()
+        self._on_texts_changed()
+
+    def _restyle_text(self) -> None:
+        i = self.canvas.text_sel
+        if self.session and self.canvas.tool() == "text" and 0 <= i < len(self.canvas.text_items):
+            item = self.canvas.text_items[i]
+            item.update(color=QColor(self.tool_color), size=self._text_size(), box=self.text_box.isChecked())
+            self.canvas.update()
+
+    def _on_texts_changed(self) -> None:
+        """선택한 글상자의 색·크기·배경을 도구 막대에 보여 준다 + 저장 버튼/제목 갱신."""
+        i = self.canvas.text_sel
+        if 0 <= i < len(self.canvas.text_items):
+            item = self.canvas.text_items[i]
+            self.tool_color = QColor(item["color"])
+            self._update_color_btn()
+            for w in (self.size_box, self.text_box):
+                w.blockSignals(True)
+            self.text_box.setChecked(item["box"])
+            base = edits.default_sizes(self.session.image)["text"] if self.session else 0
+            if base:
+                k = item["size"] / base
+                best = min(range(len(SIZES)), key=lambda n: abs(SIZES[n][1] - k))
+                self.size_box.setCurrentIndex(best)
+            self.size_box.blockSignals(False)
+            self.text_box.blockSignals(False)
+        self._update_title()
+        self._update_actions()
+
+    def flush_texts(self) -> None:
+        """떠 있는 글상자를 사진에 새긴다 (실행취소 1단계). 다른 편집·저장·이동 전에 호출."""
+        if not self.canvas.text_items:
+            return
+        items = self.canvas.take_texts()
+        if self.session:
+            self._edit(edits.draw_texts, items, keep_view=True)
 
     def toggle_filmstrip(self) -> None:
         on = self.a_strip.isChecked()
@@ -1468,7 +1588,7 @@ class MainWindow(QMainWindow):
             (tr("클립보드 이미지") if self.session else "")
         app = f"{APP} {__version__}"
         self.setWindowTitle(f"{name}[*] — {app}" if name else app)
-        self.setWindowModified(bool(self.session and self.session.dirty))
+        self.setWindowModified(bool(self.session and (self.session.dirty or self.canvas.text_items)))
 
     def _update_status(self) -> None:
         s = self.session
@@ -1511,8 +1631,8 @@ class MainWindow(QMainWindow):
         self.a_compare_before.setEnabled(has)
         self.a_compare_pin.setEnabled(has)
         self.a_compare_btn.setEnabled(has)
-        self.a_save.setEnabled(bool(has and self.session.dirty))
-        self.a_undo.setEnabled(bool(has and self.session.can_undo()))
+        self.a_save.setEnabled(bool(has and (self.session.dirty or self.canvas.text_items)))
+        self.a_undo.setEnabled(bool(has and (self.session.can_undo() or self.canvas.text_items)))
         self.a_redo.setEnabled(bool(has and self.session.can_redo()))
         self.a_delete.setEnabled(bool(has and self.session.path))
         self.a_reveal.setEnabled(bool(has and self.session.path))
@@ -1520,6 +1640,7 @@ class MainWindow(QMainWindow):
 
     # ================================================================ 안전장치 / 이벤트
     def _confirm_discard(self) -> bool:
+        self.flush_texts()
         if not self.session or not self.session.dirty:
             return True
         r = QMessageBox.question(
