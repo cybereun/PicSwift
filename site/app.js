@@ -16,7 +16,7 @@
   }
 
   // ---- 최신 릴리스: 설치파일 직접 링크 + 버전/크기 표시.
-  // API 를 못 쓰면(오프라인, 요청 한도) 버튼은 Releases 페이지로 그대로 연결된다.
+  // API 를 못 쓰면(오프라인, 요청 한도) 버튼은 고정 링크 releases/latest/download/PicSwift_Setup.exe 그대로.
   var release = null;
 
   function sizeMB(bytes) { return (bytes / 1048576).toFixed(1) + " MB"; }
@@ -62,5 +62,5 @@
       }
       renderMeta();
     })
-    .catch(function () { /* Releases 페이지 링크 유지 */ });
+    .catch(function () { /* 고정 다운로드 링크 유지 */ });
 })();
