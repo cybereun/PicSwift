@@ -27,7 +27,7 @@ SLIDESHOW_MS = 3000
 WATCH_DEBOUNCE_MS = 300      # 폴더 변경 알림을 모아서 한 번만 다시 스캔
 SELF_SAVE_IGNORE_S = 2.0     # 내가 저장해서 생긴 변경은 무시 (저장 직후 다시 불러와 실행취소가 사라지지 않게)
 UPDATE_DELAY_MS = 5000
-UPDATE_INTERVAL_S = 24 * 3600
+UPDATE_INTERVAL_S = 6 * 3600     # 자동 확인 최소 간격 (시작할 때마다 확인하되 너무 잦지 않게)
 # 자르기 비율: (표시 이름, 가로/세로). "원본" 은 현재 이미지 비율로 계산
 MOSAIC_STYLES = [N_("모자이크"), N_("흐리게"), N_("검정으로 가리기")]
 STRENGTHS = [(N_("약하게"), 0.5), (N_("보통"), 1.0), (N_("강하게"), 2.0)]       # 모자이크 블록/흐림 강도 배율
@@ -105,6 +105,10 @@ class MainWindow(QMainWindow):
 
         from .updater import UpdateChecker
         self.updater = UpdateChecker(self)
+        self._update_info: dict = {}
+        self._update_ready = ""            # 내려받아 검증까지 끝난 설치파일 경로
+        self._update_launched = False
+        self._downloader = None
         self.updater.result.connect(self._on_update_result)
 
         self._restore()
@@ -192,9 +196,14 @@ class MainWindow(QMainWindow):
         self.a_sharp = A(tr("선명하게"), lambda: self._edit(edits.sharpen, keep_view=True))
         self.a_about = A(tr("PicSwift 정보"), self.about, ["F1"])
         self.a_check_update = A(tr("업데이트 확인…"), lambda: self.updater.check(manual=True))
-        self.a_auto_update = A(tr("시작할 때 자동으로 확인 (하루 1회)"),
+        self.a_auto_update = A(tr("시작할 때 새 버전 자동 확인"),
                                lambda: self._save_flag("auto_update", self.a_auto_update))
         self.a_auto_update.setCheckable(True)
+        self.a_auto_install = A(tr("새 버전 자동으로 내려받아 설치"),
+                                lambda: self._save_flag("auto_install", self.a_auto_install))
+        self.a_auto_install.setCheckable(True)
+        self.a_toolbar = A(tr("☰ 도구 모음"), self.toggle_toolbar, ["Ctrl+T"], tip=tr("도구 모음 보이기/숨기기"))
+        self.a_toolbar.setCheckable(True)
 
         # ---- 고르기: 별점·색 라벨·필터·모으기 (v1.3)
         self.rating_actions = [A(tr("별점 지우기"), lambda: self.set_rating(0), ["Ctrl+0"])]
@@ -260,14 +269,14 @@ class MainWindow(QMainWindow):
                        self.a_delete, None, self.a_quit],
             N_("보기(&V)"): [self.a_prev, self.a_next, self.a_first, self.a_last, None, self.a_fit,
                        self.a_100, self.a_zin, self.a_zout, None, self.a_compare_before, self.a_compare_pin,
-                       self.a_compare_swap, None, self.a_full, self.a_slide, self.a_info, self.a_strip],
+                       self.a_compare_swap, None, self.a_full, self.a_slide, self.a_toolbar, self.a_info, self.a_strip],
             N_("편집(&E)"): [self.a_undo, self.a_redo, None, self.a_rot_l, self.a_rot_r, self.a_flip_h,
                        self.a_flip_v, None, self.a_crop, self.a_resize, None, self.a_adjust, self.a_tone,
                        self.a_gray, self.a_blur, self.a_sharp, None,
                        self.a_mosaic, self.a_arrow, self.a_text],
             N_("고르기(&P)"): [*self.rating_actions[1:], self.rating_actions[0], None,
                          *self.label_actions[1:], self.label_actions[0], None, self.a_collect],
-            N_("도움말(&H)"): [self.a_check_update, self.a_auto_update, None, self.a_about],
+            N_("도움말(&H)"): [self.a_check_update, self.a_auto_update, self.a_auto_install, None, self.a_about],
         }
         for title, acts in groups.items():
             m = mb.addMenu(tr(title))
@@ -309,6 +318,12 @@ class MainWindow(QMainWindow):
         btn = tb.widgetForAction(self.a_compare_btn)
         if isinstance(btn, QToolButton):
             btn.setPopupMode(QToolButton.MenuButtonPopup)
+        # 도구 모음은 평소 숨김 → 메뉴 막대 오른쪽 ☰ 버튼(또는 Ctrl+T)으로 열고 닫기
+        self.toolbar_btn = QToolButton(self)
+        self.toolbar_btn.setDefaultAction(self.a_toolbar)
+        self.toolbar_btn.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.toolbar_btn.setAutoRaise(True)
+        self.menuBar().setCornerWidget(self.toolbar_btn, Qt.TopRightCorner)
 
         # 자르기 모드에서만 보이는 도구: 비율 선택 + 적용/취소
         ctb = QToolBar(tr("자르기"), self)
@@ -427,6 +442,9 @@ class MainWindow(QMainWindow):
         else:
             self.resize(1200, 800)
         self.a_auto_update.setChecked(self._flag("auto_update", True))
+        self.a_auto_install.setChecked(self._flag("auto_install", True))
+        self.a_toolbar.setChecked(self._flag("toolbar", False))
+        self.toolbar.setVisible(self.a_toolbar.isChecked())
         self.a_keep_meta.setChecked(self._flag("keep_meta", True))
         self.a_strip_gps.setChecked(self._flag("strip_gps", False))
         if self._flag("info_panel", False):
@@ -789,7 +807,7 @@ class MainWindow(QMainWindow):
             return
         full = not self.isFullScreen()
         self.menuBar().setVisible(not full)
-        self.toolbar.setVisible(not full)
+        self.toolbar.setVisible(not full and self.a_toolbar.isChecked())
         self.filmstrip.setVisible(not full and self.a_strip.isChecked())
         if full:
             self.crop_toolbar.hide()
@@ -1178,11 +1196,15 @@ class MainWindow(QMainWindow):
             self._load_index(self.index)                # 다른 프로그램이 고친 내용으로 다시 불러오기
             self.statusBar().showMessage(tr("파일이 바뀌어 다시 불러왔습니다"), 2500)
 
-    # ---------------------------------------------------------------- 업데이트 확인
+    # ---------------------------------------------------------------- 업데이트: 확인 → 자동 내려받기 → 설치
     def _auto_update_check(self) -> None:
         last = float(self.settings.value("last_update_check", 0) or 0)
         if time.time() - last >= UPDATE_INTERVAL_S:
             self.updater.check(manual=False)
+
+    def _can_self_update(self, info: dict) -> bool:
+        from .updater import installed_root
+        return bool(installed_root() and info.get("installer_url") and info.get("sums_url"))
 
     def _on_update_result(self, info: dict, err: str, manual: bool) -> None:
         from .updater import is_newer
@@ -1198,6 +1220,14 @@ class MainWindow(QMainWindow):
             if manual:
                 QMessageBox.information(self, APP, tr("최신 버전입니다. (현재 {version})").format(version=__version__))
             return
+        if self._update_ready or self._downloader is not None:
+            if manual and self._update_ready:
+                self._offer_install()
+            return
+        if self._can_self_update(info):
+            if manual or self.a_auto_install.isChecked():
+                self._start_download(info, manual)       # 자동: 조용히 받아 두고 다 되면 묻는다
+                return
         if not manual and self.settings.value("skipped_version", "") == latest:
             return
         box = QMessageBox(self)
@@ -1205,14 +1235,86 @@ class MainWindow(QMainWindow):
         box.setText(tr("새 버전 <b>{latest}</b> 이 있습니다. (현재 {version})").format(latest=latest, version=__version__))
         if info.get("notes"):
             box.setDetailedText(info["notes"])
-        open_btn = box.addButton(tr("다운로드 페이지 열기"), QMessageBox.AcceptRole)
+        update_btn = box.addButton(tr("지금 업데이트"), QMessageBox.AcceptRole) if self._can_self_update(info) else None
+        open_btn = box.addButton(tr("다운로드 페이지 열기"), QMessageBox.ActionRole)
         box.addButton(tr("나중에"), QMessageBox.RejectRole)
         skip_btn = box.addButton(tr("이 버전 건너뛰기"), QMessageBox.DestructiveRole) if not manual else None
         box.exec()
-        if box.clickedButton() is open_btn:
+        if update_btn is not None and box.clickedButton() is update_btn:
+            self._start_download(info, True)
+        elif box.clickedButton() is open_btn:
             QDesktopServices.openUrl(QUrl(info["url"]))
         elif skip_btn is not None and box.clickedButton() is skip_btn:
             self.settings.setValue("skipped_version", latest)
+
+    def _start_download(self, info: dict, manual: bool) -> None:
+        from .updater import UpdateDownloader
+        self._update_info = info
+        self._downloader = UpdateDownloader(info, self)
+        self._downloader.progress.connect(self._on_download_progress)
+        self._downloader.ready.connect(lambda path, err: self._on_download_ready(path, err, manual))
+        self._downloader.start()
+        self.statusBar().showMessage(tr("새 버전 {latest} 내려받는 중…").format(latest=info["version"]), 3000)
+
+    def _on_download_progress(self, done: int, total: int) -> None:
+        if total:
+            self.statusBar().showMessage(tr("새 버전 {latest} 내려받는 중… {pct}%").format(
+                latest=self._update_info.get("version", ""), pct=done * 100 // total), 2000)
+
+    def _on_download_ready(self, path: str, err: str, manual: bool) -> None:
+        if self._downloader is not None:
+            self._downloader.wait()
+            self._downloader = None
+        if err or not path:
+            if manual:
+                QMessageBox.warning(self, APP, tr("업데이트를 내려받지 못했습니다:\n{err}").format(err=err))
+            else:
+                self.statusBar().showMessage(tr("업데이트를 내려받지 못했습니다:\n{err}").format(err=err), 4000)
+            return
+        self._update_ready = path
+        self._offer_install()
+
+    def _offer_install(self) -> None:
+        latest = self._update_info.get("version", "")
+        box = QMessageBox(self)
+        box.setWindowTitle(APP)
+        box.setIcon(QMessageBox.Information)
+        box.setText(tr("PicSwift {latest} 업데이트가 준비되었습니다. (현재 {version})").format(
+            latest=latest, version=__version__))
+        box.setInformativeText(tr("지금 다시 시작해 설치하거나, 프로그램을 닫을 때 자동으로 설치할 수 있습니다."))
+        if self._update_info.get("notes"):
+            box.setDetailedText(self._update_info["notes"])
+        now_btn = box.addButton(tr("지금 다시 시작"), QMessageBox.AcceptRole)
+        box.addButton(tr("닫을 때 설치"), QMessageBox.RejectRole)
+        box.exec()
+        if box.clickedButton() is now_btn:
+            self.install_update_now()
+        else:
+            self.statusBar().showMessage(tr("프로그램을 닫으면 {latest} 버전이 설치됩니다").format(latest=latest), 5000)
+
+    def install_update_now(self) -> None:
+        if not self._update_ready or not self._confirm_discard():
+            return
+        if self.session:
+            self.session.dirty = False
+        self._launch_update(restart=True)
+        self.close()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
+
+    def _launch_update(self, restart: bool) -> None:
+        from .updater import launch_installer
+        try:
+            launch_installer(self._update_ready, restart=restart)
+            self._update_launched = True
+        except OSError as e:
+            QMessageBox.warning(self, APP, tr("업데이트를 시작하지 못했습니다:\n{err}").format(err=e))
+
+    def toggle_toolbar(self) -> None:
+        on = self.a_toolbar.isChecked()
+        self._save_flag("toolbar", self.a_toolbar)
+        self.toolbar.setVisible(on and not self.isFullScreen())
 
     # ---------------------------------------------------------------- 주석 도구
     def toggle_tool(self, tool: str) -> None:
@@ -1364,7 +1466,8 @@ class MainWindow(QMainWindow):
     def _update_title(self) -> None:
         name = os.path.basename(self.session.path) if self.session and self.session.path else \
             (tr("클립보드 이미지") if self.session else "")
-        self.setWindowTitle(f"{name}[*] — {APP}" if name else APP)
+        app = f"{APP} {__version__}"
+        self.setWindowTitle(f"{name}[*] — {app}" if name else app)
         self.setWindowModified(bool(self.session and self.session.dirty))
 
     def _update_status(self) -> None:
@@ -1435,6 +1538,8 @@ class MainWindow(QMainWindow):
             return
         if not self.isFullScreen():
             self.settings.setValue("geometry", self.saveGeometry())
+        if self._update_ready and not self._update_launched:   # "종료할 때 설치"
+            self._launch_update(restart=False)
         super().closeEvent(e)
 
     def dragEnterEvent(self, e) -> None:

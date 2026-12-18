@@ -614,7 +614,7 @@ def test_folder_watch(folder, monkeypatch):
     w.close()
 
 
-def test_updater(monkeypatch):
+def test_updater(monkeypatch, tmp_path):
     import http.server
     import json
     import threading
@@ -623,23 +623,59 @@ def test_updater(monkeypatch):
     assert not updater.is_newer("1.2.0", "1.2.0") and not updater.is_newer("1.1.9", "1.2.0")
     assert updater.parse_version("v1.3.0-beta") == (1, 3, 0)
 
-    body = json.dumps({"tag_name": "v9.9.9", "html_url": "https://example.invalid/r", "body": "새 기능"}).encode()
+    import hashlib
+    payload = b"MZ fake installer" * 1000
+    sums = f"{hashlib.sha256(payload).hexdigest()}  PicSwift_Setup_9.9.9.exe\n0000  other.exe\n".encode()
+    files = {"/inst": payload, "/sums": sums, "/bad": b"tampered"}
 
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             ua = self.headers.get("User-Agent", "")
+            data = files.get(self.path, body)
             self.send_response(200 if ua.startswith("PicSwift/") else 400)
+            self.send_header("Content-Length", str(len(data)))
             self.end_headers()
-            self.wfile.write(body)
+            self.wfile.write(data)
 
         def log_message(self, *a):
             pass
 
     srv = http.server.HTTPServer(("127.0.0.1", 0), H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    url = f"http://127.0.0.1:{srv.server_port}/latest"
+    base = f"http://127.0.0.1:{srv.server_port}"
+    url = base + "/latest"
+    body = json.dumps({"tag_name": "v9.9.9", "html_url": "https://example.invalid/r", "body": "새 기능",
+                       "assets": [
+                           {"name": "PicSwift_Setup.exe", "browser_download_url": base + "/bad", "size": 8},
+                           {"name": "PicSwift_Setup_9.9.9.exe", "browser_download_url": base + "/inst",
+                            "size": len(payload)},
+                           {"name": "SHA256SUMS.txt", "browser_download_url": base + "/sums", "size": 99}]}).encode()
     info = updater.fetch_latest(url)
-    assert info == {"version": "9.9.9", "url": "https://example.invalid/r", "notes": "새 기능"}
+    assert info["version"] == "9.9.9" and info["url"] == "https://example.invalid/r" and info["notes"] == "새 기능"
+    assert info["installer_name"] == "PicSwift_Setup_9.9.9.exe" and info["installer_url"] == base + "/inst"
+    assert info["sums_url"] == base + "/sums" and info["size"] == len(payload)
+    assert updater.parse_release({"tag_name": "v1"})["installer_url"] == ""          # 첨부 없는 릴리스
+
+    # 체크섬 파일 해석 / 설치판 판별 (개발 환경 = 설치판 아님 → 자동 설치 안 함)
+    assert updater.expected_sha256(sums.decode(), "PicSwift_Setup_9.9.9.exe") == hashlib.sha256(payload).hexdigest()
+    assert updater.expected_sha256(sums.decode(), "nope.exe") == ""
+    assert updater.installed_root() == ""
+    root = tmp_path / "PicSwift"
+    (root / "python").mkdir(parents=True)
+    for n in ("PicSwift.exe", "Uninstall.exe", "python/pythonw.exe"):
+        (root / n).write_bytes(b"")
+    assert updater.installed_root(str(root / "python" / "pythonw.exe")) == str(root)
+
+    # 내려받기: 진행률, 해시 검증, 변조된 파일은 거부하고 흔적을 남기지 않음
+    monkeypatch.setattr(updater, "download_dir", lambda: str(tmp_path))
+    prog = []
+    path = updater.download_update(info, progress=lambda d, t: prog.append((d, t)))
+    assert open(path, "rb").read() == payload and prog[-1] == (len(payload), len(payload))
+    assert updater.download_update(info) == path                                   # 이미 받은 파일 재사용
+    os.remove(path)
+    with pytest.raises(RuntimeError):
+        updater.download_update(dict(info, installer_url=base + "/bad"))
+    assert not any(n.startswith("PicSwift_Setup") for n in os.listdir(tmp_path))
 
     got = []
     c = updater.UpdateChecker(url=url)
@@ -651,7 +687,6 @@ def test_updater(monkeypatch):
     bad.result.connect(lambda i, e, m: errs.append(e))
     bad.check()
     assert wait_for(lambda: bool(errs), 8000) and errs[0]           # 실패는 오류 문자열로 (예외 아님)
-    srv.shutdown()
 
     # 창 처리: 새 버전 → 대화상자, 최신/실패 → 수동일 때만 안내
     from picswift.window import MainWindow
@@ -664,6 +699,33 @@ def test_updater(monkeypatch):
     w._on_update_result({}, "404", False)                                        # 자동+실패 → 조용히
     w._on_update_result({}, "404", True)                                         # 수동+실패 → 안내
     assert len(shown) == 2 and "9.9.9" in shown[0] and "확인할 수 없습니다" in shown[1]
+
+    # 설치판이면 자동 모드에서 묻지 않고 받아 두었다가 준비되면 설치를 제안
+    offered = []
+    monkeypatch.setattr(w, "_can_self_update", lambda i: True)
+    monkeypatch.setattr(w, "_offer_install", lambda: offered.append(w._update_ready))
+    w._on_update_result(info, "", False)
+    assert wait_for(lambda: bool(offered), 8000) and offered[0].endswith("PicSwift_Setup_9.9.9.exe")
+    assert len(shown) == 2                                                       # 대화상자 없이 진행
+    launched = []
+    monkeypatch.setattr(updater, "launch_installer", lambda p, restart=True: launched.append((p, restart)))
+    w.close()                                                                    # 닫을 때 설치
+    assert launched == [(offered[0], False)]
+    srv.shutdown()
+
+
+def test_title_version_and_hidden_toolbar():
+    from picswift import __version__
+    from picswift.window import MainWindow
+    w = MainWindow()
+    w.show()
+    assert __version__ in w.windowTitle()
+    assert not w.toolbar.isVisible() and not w.a_toolbar.isChecked()             # 평소엔 숨김
+    w.a_toolbar.trigger()
+    assert w.toolbar.isVisible() and w.settings.value("toolbar", False, bool)
+    assert w.menuBar().cornerWidget() is w.toolbar_btn
+    w.a_toolbar.trigger()
+    assert not w.toolbar.isVisible()
     w.close()
 
 

@@ -95,7 +95,6 @@ EN: dict[str, str] = {
     "선명하게": "Sharpen",
     "PicSwift 정보": "About PicSwift",
     "업데이트 확인…": "Check for updates…",
-    "시작할 때 자동으로 확인 (하루 1회)": "Check automatically at startup (once a day)",
 
     # ---- 고르기
     "고르기": "Picks",
@@ -255,6 +254,21 @@ EN: dict[str, str] = {
     "최신 버전입니다. (현재 {version})": "You have the latest version. (current {version})",
     "새 버전 <b>{latest}</b> 이 있습니다. (현재 {version})": "Version <b>{latest}</b> is available. (current {version})",
     "다운로드 페이지 열기": "Open download page",
+    "시작할 때 새 버전 자동 확인": "Check for new versions at startup",
+    "새 버전 자동으로 내려받아 설치": "Download and install new versions automatically",
+    "지금 업데이트": "Update now",
+    "새 버전 {latest} 내려받는 중…": "Downloading version {latest}…",
+    "새 버전 {latest} 내려받는 중… {pct}%": "Downloading version {latest}… {pct}%",
+    "업데이트를 내려받지 못했습니다:\n{err}": "Could not download the update:\n{err}",
+    "PicSwift {latest} 업데이트가 준비되었습니다. (현재 {version})": "PicSwift {latest} is ready to install. (current {version})",
+    "지금 다시 시작해 설치하거나, 프로그램을 닫을 때 자동으로 설치할 수 있습니다.":
+        "Restart now to install it, or it will be installed when you close PicSwift.",
+    "지금 다시 시작": "Restart now",
+    "닫을 때 설치": "Install on close",
+    "프로그램을 닫으면 {latest} 버전이 설치됩니다": "Version {latest} will be installed when you close PicSwift",
+    "업데이트를 시작하지 못했습니다:\n{err}": "Could not start the update:\n{err}",
+    "☰ 도구 모음": "☰ Toolbar",
+    "도구 모음 보이기/숨기기": "Show or hide the toolbar",
     "나중에": "Later",
     "이 버전 건너뛰기": "Skip this version",
 

@@ -27,6 +27,7 @@ VIAddVersionKey "LegalCopyright" "(c) 2026 cybereun - MIT License"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 !define MUI_ICON   "..\assets\icon.ico"
 !define MUI_UNICON "..\assets\icon.ico"
 !define MUI_ABORTWARNING
@@ -42,15 +43,39 @@ VIAddVersionKey "LegalCopyright" "(c) 2026 cybereun - MIT License"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "Korean"
 
-; 이미 실행 중이면 안내 (파일 덮어쓰기 실패 방지)
+; 이미 실행 중이면 안내 (파일 덮어쓰기 실패 방지).
+; 조용한 설치(/S, 앱의 자동 업데이트)에서는 앱이 스스로 종료하므로 최대 30초 기다린다.
 !macro CheckRunning
-  nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq pythonw.exe" /V /FO CSV | findstr /I "PicSwift"'
-  Pop $0
-  ${If} $0 == 0
-    MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "PicSwift가 실행 중입니다. 창을 닫은 뒤 확인을 누르세요." IDOK +2
-    Abort
-  ${EndIf}
+  StrCpy $1 0
+  ${Do}
+    nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq pythonw.exe" /V /FO CSV | findstr /I "PicSwift"'
+    Pop $0
+    Pop $2
+    ${If} $0 != 0
+      ${Break}
+    ${EndIf}
+    ${If} ${Silent}
+      IntOp $1 $1 + 1
+      ${If} $1 > 60
+        Abort
+      ${EndIf}
+      Sleep 500
+    ${Else}
+      MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION "PicSwift가 실행 중입니다. 창을 닫은 뒤 확인을 누르세요." IDOK +2
+      Abort
+    ${EndIf}
+  ${Loop}
 !macroend
+
+; 자동 업데이트: /S /RESTART 로 실행되면 설치를 마친 뒤 PicSwift 를 다시 실행
+Function .onInstSuccess
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/RESTART" $R1
+  ${IfNot} ${Errors}
+    Exec '"$INSTDIR\${APP}.exe"'
+  ${EndIf}
+FunctionEnd
 
 Section "PicSwift (필수)" SecMain
   SectionIn RO
@@ -83,10 +108,20 @@ Section "PicSwift (필수)" SecMain
 SectionEnd
 
 Section "바탕화면 바로가기" SecDesktop
+  ${If} ${Silent}
+  ${AndIfNot} ${FileExists} "$DESKTOP\${APP}.lnk"
+    Return
+  ${EndIf}
   CreateShortCut "$DESKTOP\${APP}.lnk" "$INSTDIR\${APP}.exe"
 SectionEnd
 
 Section "탐색기 '연결 프로그램'에 추가" SecOpenWith
+  ${If} ${Silent}
+    ReadRegStr $0 HKCU "${APPKEY}" "FriendlyAppName"
+    ${If} $0 == ""
+      Return
+    ${EndIf}
+  ${EndIf}
   WriteRegStr HKCU "${APPKEY}" "FriendlyAppName" "${APP}"
   WriteRegStr HKCU "${APPKEY}\DefaultIcon" "" '"$INSTDIR\${APP}.exe",0'
   WriteRegStr HKCU "${APPKEY}\shell\open\command" "" '"$INSTDIR\${APP}.exe" "%1"'

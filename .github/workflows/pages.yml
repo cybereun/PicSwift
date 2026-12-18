@@ -1,4 +1,5 @@
 # site/ 폴더(소개 페이지)를 GitHub Pages 로 배포. main 에 site/** 가 바뀌면 자동, 또는 Actions 탭에서 수동 실행.
+# 릴리스 빌드(release.yml)가 끝나면 이 워크플로를 다시 실행 → latest.json 의 버전이 항상 최신 릴리스.
 # 처음 한 번: 저장소 Settings → Pages → Build and deployment → Source 를 "GitHub Actions" 로.
 name: Pages
 
@@ -26,6 +27,25 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Write latest.json (최신 릴리스 정보 — 페이지가 API 요청 한도와 무관하게 표시)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/releases?per_page=30" > releases.json
+          python3 - <<'PY'
+          import json, re
+          rels = [r for r in json.load(open("releases.json")) if not r["draft"] and not r["prerelease"]]
+          def ver(r): return tuple(int(n) for n in re.findall(r"\d+", r["tag_name"])[:3])
+          out = {}
+          for r in sorted(rels, key=ver, reverse=True):
+              a = next((a for a in r["assets"] if re.match(r"^PicSwift_Setup_[\d.]+\.exe$", a["name"])), None)
+              if a:
+                  out = {"version": r["tag_name"], "url": a["browser_download_url"], "size": a["size"],
+                         "date": r["published_at"], "page": r["html_url"]}
+                  break
+          json.dump(out, open("site/latest.json", "w"))
+          print(out)
+          PY
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

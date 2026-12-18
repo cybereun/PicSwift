@@ -308,5 +308,15 @@ apply(fn, *args)  : undo에 현재 상태 push → image = fn(image, *args) → 
 - **테스트로 번역 누락 방지**: AST 로 모든 소스를 훑어 docstring·`tr`/`N_` 인자 외의 한글 문자열 리터럴이 없고,
   모든 `tr`/`N_` 키가 `EN` 에 있는지, 자리표시자(`{name}`)가 원문과 번역에서 같은지 검사.
 
+### 14.5 v1.3.1 — 자동 업데이트 · 버전 표시 · 숨는 도구 모음
+- **업데이트 흐름**: GitHub `releases/latest` → `PicSwift_Setup_<ver>.exe` + `SHA256SUMS.txt` 찾기 →
+  `%TEMP%\PicSwift-update` 에 `.part` 로 받기 → 해시 일치할 때만 이름 확정 → "지금 다시 시작"(`/S /RESTART`) 또는 "닫을 때 설치"(`/S`).
+  설치판(`<root>\python\pythonw.exe` + `PicSwift.exe` + `Uninstall.exe`)일 때만 자동 설치, 소스 실행은 알림만.
+- **NSIS 무인 모드**: 실행 중인 PicSwift 가 꺼질 때까지 최대 30초 대기, 바탕화면 아이콘·연결 프로그램은 이전 선택 유지,
+  `/RESTART` 면 설치 후 앱 다시 실행. 사용자 단위 설치라 관리자 권한(UAC) 없이 진행.
+- **소개 페이지 버전**: release.yml 이 릴리스 후 pages.yml 을 다시 실행 → `site/latest.json` 생성.
+  app.js 는 latest.json 과 GitHub API(캐시 없음)를 모두 읽고 더 높은 버전을 표시 → API 요청 한도·브라우저 캐시와 무관.
+- **화면**: 제목 `파일 — PicSwift 1.3.1`, 도구 모음은 기본 숨김(메뉴 막대 오른쪽 ☰ / Ctrl+T, 상태 저장).
+
 ## 15. 로드맵 (차기 버전 후보)
 RAW(DNG/CR3/NEF) 미리보기, 비슷한 사진 자동 묶기(지각 해시), 탐색기 별점(XMP Rating) 내보내기, 플러그인형 내보내기 프리셋.

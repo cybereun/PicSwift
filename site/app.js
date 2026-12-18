@@ -44,23 +44,46 @@
     return best;
   }
 
-  fetch("https://api.github.com/repos/" + REPO + "/releases/latest", {
+  function verKey(v) {
+    var m = String(v || "").match(/\d+/g) || [];
+    return [0, 1, 2].map(function (k) { return parseInt(m[k] || "0", 10); });
+  }
+  function newer(a, b) {   // a 가 b 보다 높은 버전인가
+    if (!b) return true;
+    var x = verKey(a.version), y = verKey(b.version);
+    for (var k = 0; k < 3; k++) if (x[k] !== y[k]) return x[k] > y[k];
+    return false;
+  }
+  function apply(info) {
+    if (!info || !info.url || !newer(info, release)) return;
+    release = { version: info.version, size: sizeMB(info.size), date: info.date };
+    var links = document.querySelectorAll("#download, [data-download]");
+    for (var i = 0; i < links.length; i++) links[i].href = info.url;
+    renderMeta();
+  }
+  function getJSON(url, opts) {
+    return fetch(url, opts).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); });
+  }
+
+  // 1) latest.json: 릴리스마다 사이트를 다시 배포하며 만들어지는 파일(같은 사이트라 요청 한도 없음)
+  getJSON("latest.json?t=" + Date.now(), { cache: "no-store" })
+    .then(apply)
+    .catch(function () {});
+
+  // 2) GitHub API: 가장 최신 상태. 둘 중 더 높은 버전을 표시한다.
+  getJSON("https://api.github.com/repos/" + REPO + "/releases/latest", {
+    cache: "no-store",
     headers: { Accept: "application/vnd.github+json" }
   })
-    .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
     .then(function (data) {
       var asset = pickInstaller(data.assets || []);
       if (!asset) return;
-      release = {
+      apply({
         version: data.tag_name || "",
-        size: sizeMB(asset.size),
+        url: asset.browser_download_url,
+        size: asset.size,
         date: data.published_at || asset.updated_at
-      };
-      var links = document.querySelectorAll("#download, [data-download]");
-      for (var i = 0; i < links.length; i++) {
-        links[i].href = asset.browser_download_url;
-      }
-      renderMeta();
+      });
     })
     .catch(function () { /* 고정 다운로드 링크 유지 */ });
 })();

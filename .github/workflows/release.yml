@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: write
+  actions: write      # 릴리스 후 소개 페이지(pages.yml) 다시 배포
 
 jobs:
   build:
@@ -74,6 +75,8 @@ jobs:
             제거: 설정 → 앱 → 설치된 앱 → PicSwift → 제거
 
             ## 기능
+            - **자동 업데이트**(v1.3.1~): 새 버전을 받아 SHA-256 검증 후 설치 — 1.3.0 이하는 한 번만 직접 설치하면 이후 자동
+            - **깔끔한 화면**: 도구 모음은 ☰ 버튼(Ctrl+T)으로 열고 닫기, 제목에 버전 표시
             - **보기**: 폴더 탐색, 썸네일 필름스트립, 선로딩으로 즉시 넘김, 휠 줌, 전체화면, 슬라이드쇼, EXIF 자동 회전, HEIC/AVIF, 애니메이션 GIF/WebP
             - **편집**: 회전, 반전, 자르기(비율 고정), 크기 조정, 보정, 흑백·흐림·선명, 모자이크·화살표·텍스트, 실행취소
             - **고르기**: 별점(Ctrl+1–5)·색 라벨(Alt+1–5), 필터, 고른 사진만 다른 폴더로 모으기
@@ -88,3 +91,9 @@ jobs:
 
             무결성 확인용 SHA-256 값은 첨부된 `SHA256SUMS.txt` 참고.
           generate_release_notes: true
+
+      - name: Refresh landing page (새 버전 표시)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run pages.yml --repo "${{ github.repository }}" --ref main || echo "::warning::Pages 다시 배포 실패 — Actions 탭에서 Pages 를 수동 실행하세요"
