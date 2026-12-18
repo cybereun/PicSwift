@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PicSwift — 빠른 Windows 이미지 뷰어 + 간편 편집기</title>
+<meta name="description" content="PicSwift: 사진을 빠르게 보고, 별점으로 고르고, 나란히 비교하고, 바로 편집하는 가벼운 무료 Windows 이미지 뷰어. Fast, free image viewer and editor for Windows.">
+<meta property="og:title" content="PicSwift — 빠른 이미지 뷰어 + 간편 편집기">
+<meta property="og:description" content="빠르게 보고, 고르고, 비교하고, 바로 편집. Windows 10/11 무료 앱.">
+<meta property="og:image" content="img/hero_ko.webp">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#16171a">
+<link rel="icon" type="image/png" href="img/favicon.png">
+<link rel="stylesheet" href="style.css">
+<script>
+  // 언어: 저장된 선택 → 브라우저 언어 (한국어가 아니면 영어). 그리기 전에 정해 깜빡임 방지
+  (function () {
+    var saved = null;
+    try { saved = localStorage.getItem("picswift-lang"); } catch (e) {}
+    var lang = saved || ((navigator.language || "").toLowerCase().indexOf("ko") === 0 ? "ko" : "en");
+    document.documentElement.lang = lang;
+  })();
+</script>
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top"><img src="img/icon.png" alt="" width="28" height="28"> PicSwift</a>
+    <nav class="links">
+      <a href="#features"><span class="ko">기능</span><span class="en">Features</span></a>
+      <a href="#gallery"><span class="ko">화면</span><span class="en">Screens</span></a>
+      <a href="#install"><span class="ko">설치</span><span class="en">Install</span></a>
+      <a class="gh" data-repo-link href="https://github.com/cybereun/PicSwift">GitHub</a>
+      <button class="lang" type="button" id="lang-toggle" aria-label="Language">
+        <span class="ko">English</span><span class="en">한국어</span>
+      </button>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <section class="hero">
+    <div class="wrap hero-inner">
+      <div class="hero-text">
+        <p class="eyebrow"><span class="ko">Windows 10 / 11 · 무료</span><span class="en">Windows 10 / 11 · Free</span></p>
+        <h1>
+          <span class="ko">사진은 빠르게 보고,<br>고르고, 바로 고치세요.</span>
+          <span class="en">View fast.<br>Pick the best. Fix it now.</span>
+        </h1>
+        <p class="lead">
+          <span class="ko">PicSwift 는 폴더의 사진을 키보드로 휙휙 넘기며 보고, 별점으로 좋은 사진만 골라내고,
+            두 장을 나란히 비교하고, 회전·자르기·색 보정까지 그 자리에서 하는 가벼운 이미지 앱입니다.</span>
+          <span class="en">PicSwift is a lightweight image app: flip through a folder with the keyboard, rate and pick
+            your best shots, compare two side by side, and rotate, crop or color-correct right where you are.</span>
+        </p>
+        <div class="cta">
+          <a class="btn primary" id="download" href="https://github.com/cybereun/PicSwift/releases/latest">
+            <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="M12 3a1 1 0 0 1 1 1v9.6l3.3-3.3a1 1 0 1 1 1.4 1.4l-5 5a1 1 0 0 1-1.4 0l-5-5a1 1 0 1 1 1.4-1.4l3.3 3.3V4a1 1 0 0 1 1-1zM5 19h14a1 1 0 1 1 0 2H5a1 1 0 1 1 0-2z"/></svg>
+            <span class="ko">Windows용 다운로드</span><span class="en">Download for Windows</span>
+          </a>
+          <a class="btn ghost" data-repo-link href="https://github.com/cybereun/PicSwift/releases">
+            <span class="ko">모든 버전</span><span class="en">All releases</span>
+          </a>
+        </div>
+        <p class="meta" id="release-meta">
+          <span class="ko">설치파일 하나 · Python 설치 불필요 · 관리자 권한 불필요</span>
+          <span class="en">One installer · no Python needed · no admin rights</span>
+        </p>
+      </div>
+      <figure class="hero-shot">
+        <img class="ko" src="img/hero_ko.webp" width="1400" height="860" alt="PicSwift 메인 화면: 사진, 별점이 표시된 필름스트립, 히스토그램 정보 패널">
+        <img class="en" src="img/hero_en.webp" width="1400" height="860" alt="PicSwift main window with filmstrip ratings and histogram info panel">
+      </figure>
+    </div>
+  </section>
+
+  <section class="strip">
+    <div class="wrap strip-inner">
+      <div><b>3</b><span class="ko">장 앞뒤로 미리 불러오기</span><span class="en">photos prefetched ahead</span></div>
+      <div><b>HEIC · AVIF</b><span class="ko">아이폰 사진 그대로</span><span class="en">iPhone photos as-is</span></div>
+      <div><b>30</b><span class="ko">단계 실행 취소</span><span class="en">undo steps</span></div>
+      <div><b>0</b><span class="ko">업로드 · 광고 · 계정</span><span class="en">uploads · ads · accounts</span></div>
+    </div>
+  </section>
+
+  <section id="features" class="section">
+    <div class="wrap">
+      <h2><span class="ko">필요한 것만, 빠르게</span><span class="en">Just what you need, fast</span></h2>
+      <div class="grid">
+        <article class="card">
+          <div class="ico">⚡</div>
+          <h3><span class="ko">기다림 없는 보기</span><span class="en">Instant viewing</span></h3>
+          <p><span class="ko">백그라운드 디코딩과 선로딩으로 →/← 를 누르는 즉시 다음 사진. 썸네일 필름스트립, 휠 줌, 전체화면, 슬라이드쇼.</span>
+             <span class="en">Background decoding and prefetch show the next photo the moment you press →/←. Filmstrip, wheel zoom, full screen, slideshow.</span></p>
+        </article>
+        <article class="card new">
+          <div class="ico">★</div>
+          <h3><span class="ko">별점 · 색 라벨로 고르기</span><span class="en">Rate &amp; label to pick</span></h3>
+          <p><span class="ko">Ctrl+1–5 별점, Alt+1–5 색 라벨. "★3 이상"만 보기 필터, 고른 사진만 한 폴더로 복사·이동. 원본 파일은 그대로.</span>
+             <span class="en">Ctrl+1–5 stars, Alt+1–5 color labels. Filter to “★3 or more” and collect picks into one folder. Originals stay untouched.</span></p>
+        </article>
+        <article class="card new">
+          <div class="ico">◫</div>
+          <h3><span class="ko">2장 나란히 비교</span><span class="en">Side-by-side compare</span></h3>
+          <p><span class="ko">편집 전후를 나란히, 또는 한 장을 고정하고 비슷한 사진을 넘겨 가며 비교. 확대·이동이 양쪽에 함께 적용됩니다.</span>
+             <span class="en">Before/after side by side, or pin one shot and flip through similar ones. Zoom and pan move both sides together.</span></p>
+        </article>
+        <article class="card new">
+          <div class="ico">◩</div>
+          <h3><span class="ko">히스토그램 · 레벨 · 커브</span><span class="en">Histogram, levels, curves</span></h3>
+          <p><span class="ko">RGB 히스토그램과 잘림 표시, 검정점·중간톤·흰점, 자동 대비, 채널별 커브를 실시간 미리보기로.</span>
+             <span class="en">RGB histogram with clipping, black/mid/white points, auto contrast and per-channel curves with live preview.</span></p>
+        </article>
+        <article class="card">
+          <div class="ico">✂</div>
+          <h3><span class="ko">바로 하는 편집</span><span class="en">Quick edits</span></h3>
+          <p><span class="ko">회전·반전, 비율 고정 자르기, 크기 조정, 밝기·대비·채도, 흑백, 모자이크로 가리기, 화살표·텍스트 넣기.</span>
+             <span class="en">Rotate, flip, ratio-locked crop, resize, brightness/contrast/saturation, grayscale, mosaic redaction, arrows and text.</span></p>
+        </article>
+        <article class="card">
+          <div class="ico">⧉</div>
+          <h3><span class="ko">일괄 처리</span><span class="en">Batch processing</span></h3>
+          <p><span class="ko">여러 장을 한 번에 크기 조정, HEIC→JPG 변환, 회전, 위치 정보 제거. 결과는 별도 폴더에.</span>
+             <span class="en">Resize, convert HEIC→JPG, rotate and strip location from many photos at once, saved to a separate folder.</span></p>
+        </article>
+        <article class="card">
+          <div class="ico">ⓘ</div>
+          <h3><span class="ko">촬영 정보 그대로</span><span class="en">Keeps your EXIF</span></h3>
+          <p><span class="ko">카메라·렌즈·노출·GPS 보기, 지도에서 열기. 편집 후 저장해도 촬영 정보와 색 프로필 유지, 위치만 지우기도 가능.</span>
+             <span class="en">See camera, lens, exposure and GPS. Saving after edits keeps camera info and color profile, or strips location only.</span></p>
+        </article>
+        <article class="card new">
+          <div class="ico">◐</div>
+          <h3><span class="ko">라이트 테마 · English</span><span class="en">Light theme · 한국어</span></h3>
+          <p><span class="ko">어둡게 / 밝게 / Windows 설정 따르기를 즉시 전환. 화면 언어는 한국어와 영어 지원.</span>
+             <span class="en">Switch dark / light / follow Windows instantly. The interface is available in English and Korean.</span></p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="gallery" class="section alt">
+    <div class="wrap">
+      <h2><span class="ko">화면 둘러보기</span><span class="en">Take a look</span></h2>
+      <div class="gallery">
+        <figure><img loading="lazy" src="img/compare.webp" width="1400" height="860" alt="Compare two photos side by side">
+          <figcaption><span class="ko">두 사진 비교 — 왼쪽 고정, 오른쪽만 넘기기 (K)</span><span class="en">Compare two photos — pin left, flip right (K)</span></figcaption></figure>
+        <figure><img loading="lazy" src="img/before.webp" width="1400" height="860" alt="Before and after comparison">
+          <figcaption><span class="ko">편집 전후 비교 (\)</span><span class="en">Before / after (\)</span></figcaption></figure>
+        <figure><img loading="lazy" src="img/curves.webp" width="1000" height="620" alt="Levels and curves dialog">
+          <figcaption><span class="ko">레벨 · 커브 (Ctrl+L)</span><span class="en">Levels &amp; curves (Ctrl+L)</span></figcaption></figure>
+        <figure><img loading="lazy" src="img/filter.webp" width="1400" height="860" alt="Filter by star rating">
+          <figcaption><span class="ko">별점 필터 — ★4 이상만 보기</span><span class="en">Rating filter — ★4 or more</span></figcaption></figure>
+        <figure><img loading="lazy" src="img/light_en.webp" width="1400" height="860" alt="Light theme in English">
+          <figcaption><span class="ko">라이트 테마 · 영어 화면</span><span class="en">Light theme · English UI</span></figcaption></figure>
+        <figure><img loading="lazy" src="img/annotate.webp" width="1280" height="800" alt="Mosaic, arrow and text tools">
+          <figcaption><span class="ko">모자이크 · 화살표 · 텍스트</span><span class="en">Mosaic · arrow · text</span></figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="install" class="section">
+    <div class="wrap two">
+      <div>
+        <h2><span class="ko">설치는 1분</span><span class="en">Installs in a minute</span></h2>
+        <ol class="steps">
+          <li><span class="ko"><b>다운로드</b> 버튼으로 <code>PicSwift_Setup_버전.exe</code> 를 받습니다.</span>
+              <span class="en">Get <code>PicSwift_Setup_&lt;version&gt;.exe</code> with the <b>Download</b> button.</span></li>
+          <li><span class="ko">실행 → <b>다음</b> → <b>설치</b>. 관리자 권한도, Python 도 필요 없습니다.</span>
+              <span class="en">Run it → <b>Next</b> → <b>Install</b>. No admin rights, no Python.</span></li>
+          <li><span class="ko">시작 메뉴의 PicSwift 를 열거나, 탐색기에서 사진을 우클릭 → <b>연결 프로그램</b>.</span>
+              <span class="en">Open PicSwift from the Start menu, or right-click a photo → <b>Open with</b>.</span></li>
+        </ol>
+        <p class="note">
+          <span class="ko">“Windows의 PC 보호” 창이 뜨면 <b>추가 정보 → 실행</b>을 누르세요. 코드 서명 인증서가 없는 개인 제작 앱이라 표시됩니다.
+            설치파일의 SHA-256 값은 각 릴리스의 <code>SHA256SUMS.txt</code> 에 있습니다.</span>
+          <span class="en">If “Windows protected your PC” appears, click <b>More info → Run anyway</b> — the app isn’t code-signed yet.
+            Each release lists installer SHA-256 hashes in <code>SHA256SUMS.txt</code>.</span>
+        </p>
+        <p class="note">
+          <span class="ko">제거: 설정 → 앱 → 설치된 앱 → PicSwift → 제거</span>
+          <span class="en">Uninstall: Settings → Apps → Installed apps → PicSwift → Uninstall</span>
+        </p>
+      </div>
+      <div>
+        <h2><span class="ko">자주 쓰는 단축키</span><span class="en">Handy shortcuts</span></h2>
+        <table class="keys">
+          <tr><td><kbd>→</kbd> <kbd>←</kbd></td><td><span class="ko">다음 / 이전</span><span class="en">Next / previous</span></td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>1</kbd>–<kbd>5</kbd></td><td><span class="ko">별점</span><span class="en">Star rating</span></td></tr>
+          <tr><td><kbd>Alt</kbd>+<kbd>1</kbd>–<kbd>5</kbd></td><td><span class="ko">색 라벨</span><span class="en">Color label</span></td></tr>
+          <tr><td><kbd>K</kbd> · <kbd>\</kbd></td><td><span class="ko">두 사진 비교 · 편집 전후</span><span class="en">Compare two · before/after</span></td></tr>
+          <tr><td><kbd>R</kbd> <kbd>L</kbd> · <kbd>C</kbd></td><td><span class="ko">회전 · 자르기</span><span class="en">Rotate · crop</span></td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>L</kbd></td><td><span class="ko">레벨 · 커브</span><span class="en">Levels &amp; curves</span></td></tr>
+          <tr><td><kbd>I</kbd> · <kbd>F11</kbd></td><td><span class="ko">정보 패널 · 전체 화면</span><span class="en">Info panel · full screen</span></td></tr>
+          <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd></td><td><span class="ko">실행 취소</span><span class="en">Undo</span></td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section class="section alt">
+    <div class="wrap two">
+      <div>
+        <h2><span class="ko">내 사진은 내 PC에</span><span class="en">Your photos stay yours</span></h2>
+        <p><span class="ko">PicSwift 는 사진을 어디에도 업로드하지 않습니다. 네트워크는 하루 한 번 새 버전 번호만 확인하며(끌 수 있음),
+          별점·라벨 기록도 내 PC 에만 저장됩니다. 계정도 광고도 없습니다.</span>
+          <span class="en">PicSwift never uploads your photos. It only checks for a new version number once a day (you can turn it off),
+          and ratings and labels are stored on your PC. No account, no ads.</span></p>
+      </div>
+      <div>
+        <h2><span class="ko">오픈소스로 만듭니다</span><span class="en">Built in the open</span></h2>
+        <p><span class="ko">Python · Qt(PySide6) · Pillow 로 만들었습니다. 소스 코드, 개발 가이드, 사용한 오픈소스의 라이선스는 GitHub 에서 볼 수 있습니다.</span>
+          <span class="en">Made with Python, Qt (PySide6) and Pillow. Source code, the development guide and third-party licenses are on GitHub.</span></p>
+        <p><a class="btn ghost" data-repo-link href="https://github.com/cybereun/PicSwift"><span class="ko">GitHub 에서 보기</span><span class="en">View on GitHub</span></a></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section final">
+    <div class="wrap center">
+      <img src="img/icon.png" alt="" width="72" height="72">
+      <h2><span class="ko">지금 바로 써 보세요</span><span class="en">Try it now</span></h2>
+      <a class="btn primary" data-download href="https://github.com/cybereun/PicSwift/releases/latest">
+        <span class="ko">Windows용 다운로드</span><span class="en">Download for Windows</span>
+      </a>
+      <p class="meta" data-release-meta></p>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <span>© PicSwift</span>
+    <span>
+      <a data-repo-link href="https://github.com/cybereun/PicSwift/releases"><span class="ko">릴리스</span><span class="en">Releases</span></a> ·
+      <a data-repo-link href="https://github.com/cybereun/PicSwift/blob/main/THIRD_PARTY_NOTICES.md"><span class="ko">오픈소스 고지</span><span class="en">Open-source notices</span></a> ·
+      <a data-repo-link href="https://github.com/cybereun/PicSwift/issues"><span class="ko">문제 신고</span><span class="en">Report an issue</span></a>
+    </span>
+  </div>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>

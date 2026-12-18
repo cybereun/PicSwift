@@ -44,6 +44,9 @@ jobs:
       - name: Build Windows installer
         run: bash installer/build_installer.sh
 
+      - name: Version-less copy (소개 페이지 · releases/latest/download 고정 링크용)
+        run: cp installer/out/PicSwift_Setup_*.exe installer/out/PicSwift_Setup.exe
+
       - name: Checksum
         run: |
           cd installer/out

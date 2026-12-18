@@ -2,6 +2,8 @@
 
 빠르게 열고, 키보드로 휙휙 넘기고, 회전·자르기·보정까지 바로 하는 가벼운 이미지 앱.
 
+**소개 페이지 · 다운로드: <https://cybereun.github.io/PicSwift/>**
+
 ## 가장 쉬운 설치 (권장)
 **`PicSwift_Setup_1.3.0.exe`** ([Releases](../../releases)에서 다운로드) 더블클릭 → 다음 → 설치. 끝.
 - Python 내장 — 별도 설치·터미널 필요 없음, 관리자 권한 불필요 (`%LOCALAPPDATA%\Programs\PicSwift` 에 설치)
@@ -90,6 +92,7 @@ PicSwift/
 ├── run.bat / build.bat     실행 / exe 빌드
 ├── register_open_with.bat  "연결 프로그램" 등록
 ├── run_tests.bat           테스트 실행
+├── site/                   소개 페이지 (GitHub Pages, .github/workflows/pages.yml 로 자동 배포)
 ├── installer/              설치파일 빌드 (build_installer.sh, PicSwift.nsi, launcher.c)
 ├── picswift/               소스 (app, window, canvas, loader, edits, dialogs, filmstrip, single,
 │                           batch, metadata, infopanel, recent, updater, utils,
