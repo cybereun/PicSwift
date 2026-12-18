@@ -81,7 +81,7 @@ x86_64-w64-mingw32-windres launcher.rc -O coff -o "$WORK/launcher.res"
 x86_64-w64-mingw32-gcc -O2 -s -municode -mwindows -finput-charset=UTF-8 -o "$STAGE/PicSwift.exe" \
   launcher.c "$WORK/launcher.res"
 mkdir -p "$STAGE/app"
-cp -r ../picswift ../assets ../licenses ../PicSwift.pyw ../README.md ../THIRD_PARTY_NOTICES.md "$STAGE/app/"
+cp -r ../picswift ../assets ../licenses ../PicSwift.pyw ../README.md ../LICENSE ../THIRD_PARTY_NOTICES.md "$STAGE/app/"
 find "$STAGE/app" -name __pycache__ -prune -exec rm -rf {} +
 
 echo "[6/6] 설치파일 생성 (NSIS)"

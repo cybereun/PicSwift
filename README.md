@@ -122,6 +122,10 @@ Linux 또는 WSL에서 `installer/build_installer.sh` 실행 → `installer/out/
 3. GitHub Actions(`.github/workflows/release.yml`)가 테스트 → 설치파일 빌드 → Release 생성 + exe 첨부까지 자동 처리
    - 태그와 `__version__` 이 다르면 빌드를 중단해 잘못된 버전 배포를 막는다
 
+## 라이선스
+PicSwift 소스 코드는 [MIT 라이선스](LICENSE)로 배포됩니다 — 자유롭게 쓰고, 고치고, 다시 배포할 수 있습니다(저작권·라이선스 고지 유지).
+설치파일에 함께 들어가는 오픈소스 구성요소는 각자의 라이선스를 따릅니다(아래).
+
 ## 오픈소스 구성요소
 설치파일에는 Python, Qt/PySide6(LGPL-3.0), Pillow, pi-heif(libheif·libde265, LGPL-3.0) 등이 포함됩니다.
 자세한 목록과 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 를 참고하세요.

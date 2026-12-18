@@ -17,6 +17,7 @@ EN: dict[str, str] = {
     "클립보드 이미지": "Clipboard image",
     "클립보드 이미지  {w} × {h}": "Clipboard image  {w} × {h}",
     "빠른 이미지 뷰어 + 간편 편집기": "Fast image viewer + simple editor",
+    "MIT 라이선스로 배포되는 오픈소스입니다.": "Open source under the MIT License.",
     "단축키는 각 메뉴에 표시됩니다.<br>"
     "오픈소스 구성요소(Qt·PySide6 LGPL-3.0, Python, Pillow, pi-heif 등)의 라이선스는<br>"
     "설치 폴더의 <code>app\\THIRD_PARTY_NOTICES.md</code> 를 참고하세요.":

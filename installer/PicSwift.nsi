@@ -23,6 +23,7 @@ VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "FileDescription" "${APP} 설치 프로그램"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "LegalCopyright" "(c) 2026 cybereun - MIT License"
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
