@@ -1,5 +1,16 @@
 # PicSwift 1.3 — 빠른 이미지 뷰어 + 간편 편집기 (Windows)
 
+<p align="center">
+  <a href="https://github.com/cybereun/PicSwift/releases/latest"><img alt="최신 버전" src="https://img.shields.io/github/v/release/cybereun/PicSwift?label=release&color=4f8ef7"></a>
+  <a href="https://github.com/cybereun/PicSwift/releases"><img alt="다운로드" src="https://img.shields.io/github/downloads/cybereun/PicSwift/total?color=30a46c"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/cybereun/PicSwift?color=f5c518"></a>
+  <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white">
+  <img alt="Python 3.12" src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white">
+  <img alt="Qt PySide6" src="https://img.shields.io/badge/Qt-PySide6-41CD52?logo=qt&logoColor=white">
+  <a href="https://github.com/cybereun/PicSwift/actions/workflows/release.yml"><img alt="Release build" src="https://img.shields.io/github/actions/workflow/status/cybereun/PicSwift/release.yml?label=build"></a>
+  <a href="https://github.com/cybereun"><img alt="Developer: cybereun" src="https://img.shields.io/badge/developer-cybereun-181717?logo=github"></a>
+</p>
+
 빠르게 열고, 키보드로 휙휙 넘기고, 회전·자르기·보정까지 바로 하는 가벼운 이미지 앱.
 
 **소개 페이지 · 다운로드: <https://cybereun.github.io/PicSwift/>**
@@ -133,3 +144,11 @@ PicSwift 소스 코드는 [MIT 라이선스](LICENSE)로 배포됩니다 — 자
 ## 개인정보
 PicSwift 는 사진을 어디에도 업로드하지 않습니다. 네트워크 사용은 **업데이트 확인**(GitHub 에 최신 버전 번호만 조회, 하루 1회, 끌 수 있음)과
 사용자가 직접 누른 **지도에서 보기** 링크뿐입니다. 별점·라벨 기록은 내 PC(`%LOCALAPPDATA%\PicSwift`)에만 저장됩니다.
+
+## 개발자
+| | |
+|---|---|
+| 개발 | **cybereun** — [github.com/cybereun](https://github.com/cybereun) |
+| 프로젝트 | [github.com/cybereun/PicSwift](https://github.com/cybereun/PicSwift) · 소개 페이지 <https://cybereun.github.io/PicSwift/> |
+| 문의 · 버그 신고 | [Issues](https://github.com/cybereun/PicSwift/issues) 에 남겨 주세요 |
+| 라이선스 | [MIT](LICENSE) © 2026 cybereun |
