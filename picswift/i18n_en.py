@@ -379,6 +379,7 @@ EN: dict[str, str] = {
     "파일 이름에 사용할 수 없는 문자가 있습니다.": "The file name contains invalid characters.",
     "올바른 파일 이름이 아닙니다.": "Invalid file name.",
     "사용할 수 없는 파일 이름입니다.": "This file name cannot be used.",
+    "지원하지 않는 이미지 확장자입니다.": "Unsupported image file extension.",
     "같은 이름의 파일이 이미 있습니다.": "A file with that name already exists.",
     "원본 파일을 찾을 수 없습니다.": "Source file not found.",
     "대상 폴더를 찾을 수 없습니다.": "Destination folder not found.",

@@ -13,7 +13,7 @@ import pytest  # noqa: E402
 from PIL import Image  # noqa: E402
 from PySide6.QtCore import QPoint, QPointF, QSettings, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QImage  # noqa: E402
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication, QMessageBox  # noqa: E402
 
 from picswift import ratings  # noqa: E402
 
@@ -444,6 +444,115 @@ def test_show_exif_info_normal_and_fullscreen(img_folder, monkeypatch):
     w.show_exif_info()
     assert len(opened) == 1 and "img1.png" in opened[0]
     w.close()
+
+
+# ---------------------------------------------------------------- Review Fix Pass Tests
+def test_case_only_rename_preserves_mark(img_folder, monkeypatch):
+    """Critical #1: Windows 대소문자만 변경해도 별점·라벨이 유지되어야 한다."""
+    w = _open_win(img_folder, monkeypatch)
+    w.set_rating(4)
+    w.set_label("purple")
+    assert w.rename_current("IMG1.png") is True
+    assert w.marks.get(w.session.path) == ratings.Mark(4, "purple")
+    w.close()
+
+
+def test_move_cancel_or_same_folder_preserves_dirty_and_texts(img_folder, monkeypatch):
+    """Important #2: 폴더 선택 취소/같은 폴더 선택 시 dirty·글상자가 날아가면 안 된다."""
+    from PySide6.QtWidgets import QFileDialog
+
+    w = _open_win(img_folder, monkeypatch)
+    w.a_rot_r.trigger()
+    w.toggle_tool("text")
+    w.canvas.text_items.append({
+        "pos": QPointF(5, 5), "text": "유지", "color": QColor("#ffffff"), "size": 20, "box": True,
+    })
+    prompts = []
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: prompts.append(1) or QMessageBox.Discard))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.Ok))
+
+    # 폴더 선택 취소 → 저장 묻지 않고 dirty/글상자 그대로 유지
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", staticmethod(lambda *a, **k: ""))
+    assert w.move_file_to() is False
+    assert not prompts and w.session.dirty and len(w.canvas.text_items) == 1
+
+    # 같은 폴더 지정 → 저장 묻지 않고 dirty/글상자 그대로 유지
+    assert w.move_file_to(str(img_folder)) is False
+    assert not prompts and w.session.dirty and len(w.canvas.text_items) == 1
+    w.canvas.take_texts()
+    w.session.dirty = False
+    w.close()
+
+
+def test_validate_rename_rejects_multi_dot_reserved_and_non_image_ext(tmp_path):
+    """Important #3 & #4: 다중 점 예약어(CON.foo.jpg) 및 비이미지 확장자(.txt) 거부."""
+    from picswift import fileops
+
+    src = tmp_path / "photo.jpg"
+    src.write_bytes(b"x")
+    for bad in ("CON.foo.jpg", "NUL.a.png", "COM1 .extra.jpg", "photo.txt", "photo.exe"):
+        dst, err = fileops.validate_rename(str(src), bad)
+        assert dst is None and err, f"should reject {bad!r}"
+
+
+def test_rename_and_move_stop_animated_movie_first(tmp_path, monkeypatch):
+    """Important #5: 애니메이션 GIF 이름변경/이동 전 QMovie 를 멈춰 파일 잠금을 해제한다."""
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: QMessageBox.Ok))
+    d = tmp_path / "gifdir"
+    d.mkdir()
+    dst_dir = tmp_path / "dest"
+    dst_dir.mkdir()
+    gif = d / "anim.gif"
+    f1 = Image.new("RGB", (30, 30), "red")
+    f2 = Image.new("RGB", (30, 30), "blue")
+    f1.save(gif, save_all=True, append_images=[f2], duration=100, loop=0)
+
+    w = _open_win(d, monkeypatch)
+    assert w.canvas.is_animated()
+    assert w.rename_current("anim2.gif") is True
+    assert os.path.isfile(d / "anim2.gif") and w.canvas.is_animated()
+
+    assert w.move_file_to(str(dst_dir)) is True
+    assert os.path.isfile(dst_dir / "anim2.gif") and not os.path.exists(d / "anim2.gif")
+    w.close()
+
+
+def test_context_menu_delete_deletes_file_even_when_text_box_selected(img_folder, monkeypatch):
+    """Important #6: 글상자가 선택된 상태에서도 메뉴의 '휴지통으로 삭제'는 파일을 삭제한다."""
+    from PySide6.QtCore import QFile
+
+    w = _open_win(img_folder, monkeypatch)
+    w.resize(800, 600)
+    w.show()
+    w.canvas.fit()
+    w.toggle_tool("text")
+    w.canvas.text_items.append({
+        "pos": QPointF(10, 10), "text": "메모", "color": QColor("#ff3b30"), "size": 24, "box": True,
+    })
+    w.canvas.text_sel = 0
+    box_pos = w.canvas.to_widget(QPointF(20, 20)).toPoint()
+    menu = w.build_canvas_menu(w.canvas, box_pos)
+    del_act = _find_action(menu, "휴지통으로 삭제")
+    assert del_act is not None
+
+    trashed = []
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    monkeypatch.setattr(QFile, "moveToTrash", staticmethod(lambda p: trashed.append(p) or (True, p)))
+    del_act.trigger()
+    assert len(trashed) == 1 and os.path.basename(trashed[0]) == "img1.png"
+    w.close()
+
+
+def test_rename_updates_pinned_compare_path(img_folder, monkeypatch):
+    """Important #7: 두 사진 비교 모드에서 고정된 사진을 이름 변경하면 _pin 경로도 동기화된다."""
+    w = _open_win(img_folder, monkeypatch)
+    w.toggle_compare("pin")
+    assert w._pin and os.path.basename(w._pin[0]) == "img1.png"
+    assert w.rename_current("pinned_renamed") is True
+    assert w._pin[0] == str(img_folder / "pinned_renamed.png")
+    assert "pinned_renamed.png" in w.compare_canvas.caption
+    w.close()
+
 
 
 

@@ -798,8 +798,8 @@ class MainWindow(QMainWindow):
             return True, ""
         return False, writer.errorString()
 
-    def delete_current(self) -> None:
-        if self.canvas.tool() == "text" and self.canvas.text_sel >= 0:   # Del = 선택한 글상자 지우기
+    def delete_current(self, file_only: bool = False) -> None:
+        if not file_only and self.canvas.tool() == "text" and self.canvas.text_sel >= 0:   # Del = 선택한 글상자 지우기
             del self.canvas.text_items[self.canvas.text_sel]
             self.canvas.text_sel = -1
             self.canvas.update()
@@ -883,22 +883,37 @@ class MainWindow(QMainWindow):
     def move_file_to(self, dest: str | None = None) -> bool:
         if not self.session or not self.session.path or not os.path.isfile(self.session.path):
             return False
-        if not self._confirm_discard():
-            return False
         src = self.session.path
         if dest is None:
             dest = self._ask_dest_dir(tr("다른 폴더로 이동"))
             if not dest:
                 return False
+        if not os.path.isdir(dest):
+            QMessageBox.warning(self, APP, tr("이동하지 못했습니다:\n{err}").format(err=tr("대상 폴더를 찾을 수 없습니다.")))
+            return False
+        if os.path.normcase(os.path.dirname(os.path.abspath(src))) == os.path.normcase(os.path.abspath(dest)):
+            QMessageBox.warning(self, APP, tr("이동하지 못했습니다:\n{err}").format(err=tr("이미 대상 폴더에 있습니다")))
+            return False
+        if not self._confirm_discard():
+            return False
+        if not self.session or not self.session.path or not os.path.isfile(self.session.path):
+            return False
+        src = self.session.path
         self._ignore_fs_until = time.monotonic() + SELF_SAVE_IGNORE_S
         self._watch_file("")
+        was_anim = self.canvas.is_animated()
+        self.canvas.stop_movie()
         out, err = fileops.copy_or_move_file(src, dest, move=True, store=self.marks)
         if not out:
+            if was_anim:
+                self.canvas.set_movie(src)
             self._watch_file(src)
             QMessageBox.warning(self, APP, tr("이동하지 못했습니다:\n{err}").format(err=err))
             return False
         fileops.add_dest_dir(self.settings, dest)
         self.loader.invalidate(src)
+        if self._pin and self._pin[0] == src:
+            self._pin = (out, self._pin[1])
         if src in self._all_files:
             self._all_files.remove(src)
         self.session.dirty = False
@@ -948,14 +963,22 @@ class MainWindow(QMainWindow):
             return False
         self._ignore_fs_until = time.monotonic() + SELF_SAVE_IGNORE_S
         self._watch_file("")
+        was_anim = self.canvas.is_animated()
+        self.canvas.stop_movie()
         try:
             os.rename(src, dst)
         except OSError as e:
+            if was_anim:
+                self.canvas.set_movie(src)
             self._watch_file(src)
             QMessageBox.warning(self, APP, tr("이름을 변경하지 못했습니다:\n{err}").format(err=e))
             return False
+        if was_anim and os.path.splitext(dst)[1].lower() in ANIMATED_EXTS:
+            self.canvas.set_movie(dst)
         self.marks.move(src, dst)
         self.loader.invalidate(src)
+        if self._pin and self._pin[0] == src:
+            self._pin = (dst, self._pin[1])
         self.session.path = dst
         self._loaded_mtime = self._mtime(dst)
         self._all_files = sorted(
@@ -1078,7 +1101,8 @@ class MainWindow(QMainWindow):
         menu.addMenu(self._build_dest_menu(menu, tr("다른 폴더로 복사"), move=False, enabled=has_file))
         menu.addMenu(self._build_dest_menu(menu, tr("다른 폴더로 이동"), move=True, enabled=has_file))
         menu.addAction(self.a_rename)
-        menu.addAction(self.a_delete)
+        del_act = menu.addAction(tr("휴지통으로 삭제"), lambda: self.delete_current(file_only=True))
+        del_act.setEnabled(has_file)
         menu.addSeparator()
 
         wp_menu = menu.addMenu(tr("바탕화면 배경으로 설정"))

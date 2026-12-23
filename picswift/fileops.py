@@ -5,7 +5,7 @@ import os
 import shutil
 
 from .i18n import tr
-from .utils import unique_path
+from .utils import is_image, unique_path
 
 MAX_DEST_DIRS = 5
 DEST_DIRS_KEY = "recent_dest_dirs"
@@ -54,8 +54,10 @@ def validate_rename(src: str, new_name: str) -> tuple[str | None, str]:
     if not ext and orig_ext:
         name = stem + orig_ext
         stem, ext = os.path.splitext(name)
-    if not stem or stem.endswith((" ", ".")) or stem.upper() in _RESERVED_NAMES:
+    if not stem or stem.endswith((" ", ".")) or stem.split(".", 1)[0].rstrip(" ").upper() in _RESERVED_NAMES:
         return None, tr("사용할 수 없는 파일 이름입니다.")
+    if not is_image(name):
+        return None, tr("지원하지 않는 이미지 확장자입니다.")
 
     if name == orig_base:
         return src, ""

@@ -119,9 +119,13 @@ class ImageCanvas(QWidget):
                 self.fit()
             self.update()
 
+    def stop_movie(self) -> None:
+        self._stop_movie()
+
     def _stop_movie(self) -> None:
         if self._movie:
             self._movie.stop()
+            self._movie.setFileName("")   # deleteLater() 전에 Windows 파일 핸들을 즉시 해제
             self._movie.deleteLater()
             self._movie = None
 
