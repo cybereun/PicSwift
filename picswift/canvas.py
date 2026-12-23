@@ -38,6 +38,7 @@ class ImageCanvas(QWidget):
         super().__init__(parent)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.setAttribute(Qt.WA_OpaquePaintEvent)
         self._img = QImage()
         self._pix = QPixmap()

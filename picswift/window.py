@@ -4,18 +4,19 @@ from __future__ import annotations
 import os
 import time
 
-from PySide6.QtCore import QByteArray, QFileSystemWatcher, QPointF, Qt, QTimer, QUrl
+from PySide6.QtCore import QByteArray, QFileSystemWatcher, QPoint, QPointF, Qt, QTimer, QUrl
 from PySide6.QtGui import (QAction, QActionGroup, QColor, QDesktopServices, QGuiApplication, QImage, QImageWriter,
                            QKeySequence, QPainter)
-from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QFileDialog, QInputDialog, QLabel,
-                               QApplication, QHBoxLayout, QMainWindow, QMenu, QMessageBox, QToolBar, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog,
+                               QInputDialog, QLabel, QLineEdit, QApplication, QHBoxLayout, QMainWindow, QMenu,
+                               QMessageBox, QToolBar, QToolButton, QVBoxLayout, QWidget)
 
-from . import REPO, __version__, edits, i18n, ratings, recent, theme, tone
+from . import REPO, __version__, edits, fileops, i18n, ratings, recent, theme, tone, wallpaper
 from .i18n import N_, tr
 from .canvas import ImageCanvas
 from .edits import EditSession
 from .filmstrip import Filmstrip
-from .infopanel import InfoPanel
+from .infopanel import ExifDialog, InfoPanel
 from . import metadata
 from .loader import ImageLoader
 from .ratings import EMPTY, LABEL_COLOR, LABELS, Mark
@@ -89,6 +90,7 @@ class MainWindow(QMainWindow):
         self.compare_canvas.viewChanged.connect(lambda: self._sync_view(self.compare_canvas, self.canvas))
         for c in (self.canvas, self.compare_canvas):
             c.wheelStep.connect(self.step)
+            c.customContextMenuRequested.connect(lambda pos, cv=c: self._show_canvas_menu(cv, pos))
 
         self.slideshow = QTimer(self, interval=SLIDESHOW_MS)
         self.slideshow.timeout.connect(lambda: self.step(1, wrap=True))
@@ -146,11 +148,18 @@ class MainWindow(QMainWindow):
         self.a_open_dir = A(tr("폴더 열기…"), self.open_folder_dialog, ["Ctrl+Shift+O"])
         self.a_save = A(tr("저장"), self.save, ["Ctrl+S"])
         self.a_save_as = A(tr("다른 이름으로 저장…"), self.save_as, ["Ctrl+Shift+S"])
+        self.a_copy_to = A(tr("다른 폴더로 복사…"), lambda: self.copy_file_to())
+        self.a_move_to = A(tr("다른 폴더로 이동…"), lambda: self.move_file_to())
+        self.a_rename = A(tr("이름 변경…"), lambda: self.rename_current(), ["F2"])
         self.a_delete = A(tr("휴지통으로 삭제"), self.delete_current, ["Del"])
         self.a_reveal = A(tr("탐색기에서 보기"), self.reveal, ["Ctrl+E"])
         self.a_copy_path = A(tr("경로 복사"), self.copy_path, ["Ctrl+Shift+C"])
         self.a_copy = A(tr("이미지 복사"), self.copy_image, ["Ctrl+C"])
         self.a_paste = A(tr("붙여넣기"), self.paste_image, ["Ctrl+V"])
+        self.a_exif_info = A(tr("EXIF · 사진 정보"), self.show_exif_info)
+        self.wallpaper_actions: dict[str, QAction] = {}
+        for key, label, _s, _t in wallpaper.WALLPAPER_STYLES:
+            self.wallpaper_actions[key] = A(tr(label), lambda _=False, k=key: self.set_wallpaper(k))
         self.a_quit = A(tr("끝내기"), self.close, ["Alt+F4"])
         self.a_batch = A(tr("일괄 처리…"), self.batch_dialog, ["Ctrl+Shift+B"],
                          tip=tr("여러 장 크기 조정·형식 변환·회전"))
@@ -270,6 +279,7 @@ class MainWindow(QMainWindow):
         groups = {
             N_("파일(&F)"): [self.a_open, self.a_open_dir, None, self.a_batch, None, self.a_save, self.a_save_as, None,
                        self.a_copy, self.a_paste, self.a_copy_path, self.a_reveal, None,
+                       self.a_copy_to, self.a_move_to, self.a_rename, None,
                        self.a_keep_meta, self.a_strip_gps, None,
                        self.a_delete, None, self.a_quit],
             N_("보기(&V)"): [self.a_prev, self.a_next, self.a_first, self.a_last, None, self.a_fit,
@@ -302,6 +312,10 @@ class MainWindow(QMainWindow):
                 after = items[items.index(self.a_open_dir) + 1]
                 m.insertMenu(after, self.recent_menu)       # "폴더 열기" 바로 아래
                 self.recent_menu.aboutToShow.connect(self._build_recent_menu)
+                self.wallpaper_menu = QMenu(tr("바탕화면 배경으로 설정"), m)
+                self.wallpaper_menu.addActions(list(self.wallpaper_actions.values()))
+                items = m.actions()
+                m.insertMenu(items[items.index(self.a_rename) + 1], self.wallpaper_menu)
 
         tb = QToolBar(tr("도구"), self)
         tb.setObjectName("main_toolbar")
@@ -439,7 +453,8 @@ class MainWindow(QMainWindow):
         self.size_box.currentIndexChanged.connect(lambda _i: self._restyle_text())
         self.text_box.toggled.connect(lambda _b: self._restyle_text())
         t.addSeparator()
-        t.addAction(self._act(tr("✔ 끝내기"), lambda: self.canvas.set_tool(""), tip=tr("도구 끝내기 (Esc)")))
+        self.a_tool_done = self._act(tr("✔ 끝내기"), lambda: self.canvas.set_tool(""), tip=tr("도구 끝내기 (Esc)"))
+        t.addAction(self.a_tool_done)
         self.addToolBar(t)
         t.hide()
         self.tool_toolbar = t
@@ -841,6 +856,258 @@ class MainWindow(QMainWindow):
         self.session.dirty = True
         self.canvas.set_image(img)
         self._after_edit()
+
+    def _ask_dest_dir(self, title: str) -> str:
+        recent_dirs = fileops.load_dest_dirs(self.settings)
+        start = next((d for d in recent_dirs if os.path.isdir(d)), self._last_dir())
+        return QFileDialog.getExistingDirectory(self, title, start)
+
+    def copy_file_to(self, dest: str | None = None) -> bool:
+        if not self.session or not self.session.path or not os.path.isfile(self.session.path):
+            return False
+        src = self.session.path
+        if dest is None:
+            dest = self._ask_dest_dir(tr("다른 폴더로 복사"))
+            if not dest:
+                return False
+        out, err = fileops.copy_or_move_file(src, dest, move=False, store=self.marks)
+        if not out:
+            QMessageBox.warning(self, APP, tr("복사하지 못했습니다:\n{err}").format(err=err))
+            return False
+        fileops.add_dest_dir(self.settings, dest)
+        folder_name = os.path.basename(dest.rstrip("\\/")) or dest
+        self.statusBar().showMessage(
+            tr("복사됨: {folder}/{name}").format(folder=folder_name, name=os.path.basename(out)), 3000)
+        return True
+
+    def move_file_to(self, dest: str | None = None) -> bool:
+        if not self.session or not self.session.path or not os.path.isfile(self.session.path):
+            return False
+        if not self._confirm_discard():
+            return False
+        src = self.session.path
+        if dest is None:
+            dest = self._ask_dest_dir(tr("다른 폴더로 이동"))
+            if not dest:
+                return False
+        self._ignore_fs_until = time.monotonic() + SELF_SAVE_IGNORE_S
+        self._watch_file("")
+        out, err = fileops.copy_or_move_file(src, dest, move=True, store=self.marks)
+        if not out:
+            self._watch_file(src)
+            QMessageBox.warning(self, APP, tr("이동하지 못했습니다:\n{err}").format(err=err))
+            return False
+        fileops.add_dest_dir(self.settings, dest)
+        self.loader.invalidate(src)
+        if src in self._all_files:
+            self._all_files.remove(src)
+        self.session.dirty = False
+        if self.files and 0 <= self.index < len(self.files) and self.files[self.index] == src:
+            del self.files[self.index]
+            self.filmstrip.remove(self.index)
+        folder_name = os.path.basename(dest.rstrip("\\/")) or dest
+        self.statusBar().showMessage(
+            tr("이동됨: {folder}/{name}").format(folder=folder_name, name=os.path.basename(out)), 3000)
+        if not self.files:
+            self._show_empty(tr("폴더에 남은 이미지가 없습니다"))
+        else:
+            self._load_index(min(self.index, len(self.files) - 1))
+        return True
+
+    def _ask_rename(self, current_name: str) -> tuple[str, bool]:
+        dlg = QDialog(self)
+        dlg.setWindowTitle(tr("이름 변경"))
+        dlg.resize(380, 110)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel(tr("새 파일 이름:")))
+        edit = QLineEdit(current_name)
+        stem, _ext = os.path.splitext(current_name)
+        edit.setSelection(0, len(stem) if stem else len(current_name))
+        lay.addWidget(edit)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        edit.setFocus()
+        ok = dlg.exec() == QDialog.Accepted
+        return edit.text(), ok
+
+    def rename_current(self, new_name: str | None = None) -> bool:
+        if not self.session or not self.session.path or not os.path.isfile(self.session.path):
+            return False
+        src = self.session.path
+        if new_name is None:
+            new_name, ok = self._ask_rename(os.path.basename(src))
+            if not ok:
+                return False
+        dst, err = fileops.validate_rename(src, new_name)
+        if dst is None:
+            QMessageBox.warning(self, APP, tr("이름을 변경하지 못했습니다:\n{err}").format(err=err))
+            return False
+        if dst == src:
+            return False
+        self._ignore_fs_until = time.monotonic() + SELF_SAVE_IGNORE_S
+        self._watch_file("")
+        try:
+            os.rename(src, dst)
+        except OSError as e:
+            self._watch_file(src)
+            QMessageBox.warning(self, APP, tr("이름을 변경하지 못했습니다:\n{err}").format(err=e))
+            return False
+        self.marks.move(src, dst)
+        self.loader.invalidate(src)
+        self.session.path = dst
+        self._loaded_mtime = self._mtime(dst)
+        self._all_files = sorted(
+            [dst if p == src else p for p in self._all_files],
+            key=lambda p: natural_key(os.path.basename(p)),
+        )
+        new_files = sorted(
+            [dst if p == src else p for p in self.files],
+            key=lambda p: natural_key(os.path.basename(p)),
+        )
+        self.index = new_files.index(dst) if dst in new_files else self.index
+        self.files = new_files
+        self.filmstrip.set_marks(self.marks.get_many(self._all_files))
+        self.filmstrip.set_current(self.index)
+        self._watch_file(dst)
+        self._update_title()
+        self._update_status()
+        self._refresh_info()
+        self._update_compare()
+        self.statusBar().showMessage(tr("이름 변경됨: {name}").format(name=os.path.basename(dst)), 3000)
+        return True
+
+    def set_wallpaper(self, style: str = "fill") -> bool:
+        self.flush_texts()
+        if not self.session:
+            return False
+        ok, res = wallpaper.apply_wallpaper(self.session.image, style=style)
+        if not ok:
+            QMessageBox.warning(self, APP, tr("바탕화면 배경을 설정하지 못했습니다:\n{err}").format(err=res))
+            return False
+        label = tr(wallpaper.WALLPAPER_MAP.get(style, wallpaper.WALLPAPER_MAP["fill"])[0])
+        self.statusBar().showMessage(tr("바탕화면 배경으로 설정했습니다 ({style})").format(style=label), 3000)
+        return True
+
+    def show_exif_info(self) -> None:
+        if not self.session:
+            return
+        if not self.isFullScreen():
+            if not self.a_info.isChecked():
+                self.a_info.setChecked(True)
+                self.toggle_info()
+            else:
+                self._refresh_info()
+            self.info_panel.show()
+            self.info_panel.raise_()
+            return
+        s = self.session
+        hist = tone.histogram(s.image)
+        clip = tone.clipping(hist)
+        if not s.path:
+            dlg = ExifDialog(
+                None, hist, clip,
+                empty_text=tr("클립보드 이미지  {w} × {h}").format(w=s.image.width(), h=s.image.height()),
+                parent=self,
+            )
+        else:
+            info = metadata.read_info(s.path, s.image.width(), s.image.height())
+            m = self.marks.get(s.path)
+            info.sections.insert(0, (tr("고르기"), [
+                (tr("별점"), ratings.stars_text(m.rating) or tr("없음")),
+                (tr("색 라벨"), tr(ratings.LABEL_NAME[m.label]) if m.label else tr("없음")),
+            ]))
+            note = tr("● 저장되지 않은 변경이 있습니다 (해상도는 편집 후 기준)") if s.dirty else ""
+            dlg = ExifDialog(info, hist, clip, note=note, parent=self)
+        dlg.exec()
+
+    def _delete_text_at(self, idx: int) -> None:
+        if 0 <= idx < len(self.canvas.text_items):
+            del self.canvas.text_items[idx]
+            self.canvas.text_sel = -1
+            self.canvas.update()
+            self._on_texts_changed()
+
+    def _build_dest_menu(self, parent: QMenu, title: str, move: bool, enabled: bool) -> QMenu:
+        sub = QMenu(title, parent)
+        sub.menuAction().setEnabled(enabled)
+        if not enabled:
+            return sub
+        fn = self.move_file_to if move else self.copy_file_to
+        sub.addAction(tr("폴더 선택…"), lambda: fn())
+        dirs = fileops.load_dest_dirs(self.settings)
+        if dirs:
+            sub.addSeparator()
+            for d in dirs:
+                name = os.path.basename(d.rstrip("\\/")) or d
+                parent_dir = os.path.dirname(d)
+                label = f"{name}    —  {parent_dir}" if parent_dir else name
+                act = sub.addAction(label)
+                act.setEnabled(os.path.isdir(d))
+                act.triggered.connect(lambda _=False, path=d, f=fn: f(path))
+            sub.addSeparator()
+            sub.addAction(tr("목록 지우기"), lambda: fileops.clear_dest_dirs(self.settings))
+        return sub
+
+    def build_canvas_menu(self, canvas: ImageCanvas, pos: QPoint | None = None) -> QMenu:
+        menu = QMenu(self)
+        if not self.session:
+            for a in (self.a_open, self.a_open_dir, self.a_paste, None, self.a_toolbar):
+                menu.addSeparator() if a is None else menu.addAction(a)
+            return menu
+
+        if canvas.crop_mode():
+            menu.addAction(self.a_crop_ok)
+            menu.addAction(self.a_crop_cancel)
+            menu.addSeparator()
+        elif canvas.tool():
+            if canvas.tool() == "text" and pos is not None:
+                hit = canvas.text_at(canvas.to_image(QPointF(pos)))
+                if hit >= 0:
+                    canvas.text_sel = hit
+                    canvas.update()
+                    self._on_texts_changed()
+                    menu.addAction(tr("텍스트 수정"), lambda i=hit: self._edit_text(i))
+                    menu.addAction(tr("선택 글상자 삭제"), lambda i=hit: self._delete_text_at(i))
+            menu.addAction(self.a_tool_done)
+            menu.addSeparator()
+
+        has_file = bool(self.session.path and os.path.isfile(self.session.path))
+        menu.addAction(self.a_copy)
+        menu.addMenu(self._build_dest_menu(menu, tr("다른 폴더로 복사"), move=False, enabled=has_file))
+        menu.addMenu(self._build_dest_menu(menu, tr("다른 폴더로 이동"), move=True, enabled=has_file))
+        menu.addAction(self.a_rename)
+        menu.addAction(self.a_delete)
+        menu.addSeparator()
+
+        wp_menu = menu.addMenu(tr("바탕화면 배경으로 설정"))
+        wp_menu.addActions(list(self.wallpaper_actions.values()))
+        menu.addAction(self.a_exif_info)
+        menu.addAction(self.a_reveal)
+        menu.addAction(self.a_copy_path)
+        menu.addSeparator()
+
+        menu.addAction(self.a_rot_r)
+        menu.addAction(self.a_rot_l)
+        edit_menu = menu.addMenu(tr("편집"))
+        for a in (self.a_crop, self.a_resize, self.a_adjust, self.a_tone, None,
+                  self.a_mosaic, self.a_arrow, self.a_text, None, self.a_save, self.a_save_as):
+            edit_menu.addSeparator() if a is None else edit_menu.addAction(a)
+        pick_menu = menu.addMenu(tr("고르기"))
+        pick_menu.menuAction().setEnabled(has_file)
+        for a in (*self.rating_actions[1:], self.rating_actions[0], None,
+                  *self.label_actions[1:], self.label_actions[0]):
+            pick_menu.addSeparator() if a is None else pick_menu.addAction(a)
+        menu.addSeparator()
+
+        for a in (self.a_fit, self.a_100, self.a_full, self.a_toolbar):
+            menu.addAction(a)
+        return menu
+
+    def _show_canvas_menu(self, canvas: ImageCanvas, pos: QPoint) -> None:
+        menu = self.build_canvas_menu(canvas, pos)
+        menu.exec(canvas.mapToGlobal(pos))
 
     # ================================================================ 보기
     def toggle_fullscreen(self) -> None:
@@ -1637,6 +1904,13 @@ class MainWindow(QMainWindow):
         self.a_delete.setEnabled(bool(has and self.session.path))
         self.a_reveal.setEnabled(bool(has and self.session.path))
         self.a_copy_path.setEnabled(bool(has and self.session.path))
+        self.a_copy_to.setEnabled(bool(has and self.session.path))
+        self.a_move_to.setEnabled(bool(has and self.session.path))
+        self.a_rename.setEnabled(bool(has and self.session.path))
+        self.a_exif_info.setEnabled(has)
+        self.wallpaper_menu.menuAction().setEnabled(has)
+        for a in self.wallpaper_actions.values():
+            a.setEnabled(has)
 
     # ================================================================ 안전장치 / 이벤트
     def _confirm_discard(self) -> bool:

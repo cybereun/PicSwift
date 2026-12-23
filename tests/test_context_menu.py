@@ -210,3 +210,240 @@ def test_exif_dialog_renders_sections_gps_and_clipboard():
     dlg2.close()
 
 
+# ---------------------------------------------------------------- Task 4: Context menu & MainWindow
+def _wait_for(cond, ms=5000):
+    import time
+    end = time.time() + ms / 1000
+    while time.time() < end:
+        app.processEvents()
+        if cond():
+            return True
+        time.sleep(0.005)
+    return False
+
+
+@pytest.fixture
+def img_folder(tmp_path):
+    d = tmp_path / "사진 모음"
+    d.mkdir()
+    for i, name in enumerate(["img1.png", "img2.png", "img10.jpg"]):
+        Image.new("RGB", (80 + i * 10, 60), (40 * (i + 1), 100, 180)).save(d / name)
+    return d
+
+
+def _open_win(folder, monkeypatch):
+    from picswift.window import MainWindow
+    w = MainWindow()
+    w.open_path(str(folder))
+    assert _wait_for(lambda: w.session is not None and len(w.files) >= 1)
+    return w
+
+
+def _menu_texts(menu):
+    return [a.text() for a in menu.actions() if not a.isSeparator()]
+
+
+def _find_action(menu, text):
+    for a in menu.actions():
+        if a.text() == text:
+            return a
+    return None
+
+
+def test_context_menu_empty_clipboard_file_and_modes(img_folder, monkeypatch):
+    from picswift.window import MainWindow
+
+    w = MainWindow()
+    assert w.canvas.contextMenuPolicy() == Qt.CustomContextMenu
+    assert w.compare_canvas.contextMenuPolicy() == Qt.CustomContextMenu
+
+    # 1) 빈 화면: 열기 / 폴더 열기 / 붙여넣기 / 도구 모음만 표시
+    m_empty = w.build_canvas_menu(w.canvas)
+    texts = _menu_texts(m_empty)
+    assert "열기…" in texts and "폴더 열기…" in texts and "붙여넣기" in texts and "☰ 도구 모음" in texts
+    assert "이름 변경…" not in texts and "휴지통으로 삭제" not in texts
+
+    # 2) 파일 열린 상태
+    w.open_path(str(img_folder))
+    assert _wait_for(lambda: w.session is not None and len(w.files) == 3)
+    m_file = w.build_canvas_menu(w.canvas)
+    texts = _menu_texts(m_file)
+    for label in ("이미지 복사", "다른 폴더로 복사", "다른 폴더로 이동", "이름 변경…",
+                  "휴지통으로 삭제", "바탕화면 배경으로 설정", "EXIF · 사진 정보",
+                  "탐색기에서 보기", "경로 복사", "⟳ 오른쪽 회전", "⟲ 왼쪽 회전",
+                  "편집", "고르기", "화면 맞춤", "실제 크기", "전체 화면", "☰ 도구 모음"):
+        act = _find_action(m_file, label)
+        assert act is not None, f"missing action: {label}"
+        assert act.isEnabled(), f"expected enabled: {label}"
+
+    # 바탕화면 하위 메뉴에 채우기/맞춤/가운데 존재
+    wp_sub = _find_action(m_file, "바탕화면 배경으로 설정").menu()
+    assert _menu_texts(wp_sub) == ["채우기", "맞춤", "가운데"]
+
+    # 3) 자르기 모드: 상단에 적용/취소 표시
+    w.toggle_crop()
+    m_crop = w.build_canvas_menu(w.canvas)
+    crop_texts = _menu_texts(m_crop)
+    assert crop_texts[:2] == ["✔ 적용", "✖ 취소"]
+    w.canvas.set_crop_mode(False)
+
+    # 4) 텍스트 도구 + 글상자 위 우클릭
+    w.resize(800, 600)
+    w.show()
+    w.canvas.fit()
+    w.toggle_tool("text")
+    w.canvas.text_items.append({
+        "pos": QPointF(10, 10), "text": "메모", "color": QColor("#ff3b30"), "size": 24, "box": True,
+    })
+    w.canvas.text_sel = 0
+    box_pos = w.canvas.to_widget(QPointF(20, 20)).toPoint()
+    m_text = w.build_canvas_menu(w.canvas, box_pos)
+    t_texts = _menu_texts(m_text)
+    assert "텍스트 수정" in t_texts[:3] and "선택 글상자 삭제" in t_texts[:3] and "✔ 끝내기" in t_texts[:4]
+    w.canvas.take_texts()
+    w.canvas.set_tool("")
+
+    # 5) 클립보드 이미지: 파일 전용 항목은 비활성, 이미지 복사/바탕화면/EXIF/편집은 활성
+    QApplication.clipboard().setImage(make_img(40, 30))
+    w.paste_image()
+    m_clip = w.build_canvas_menu(w.canvas)
+    for disabled in ("다른 폴더로 복사", "다른 폴더로 이동", "이름 변경…", "휴지통으로 삭제",
+                     "탐색기에서 보기", "경로 복사", "고르기"):
+        assert not _find_action(m_clip, disabled).isEnabled(), f"expected disabled: {disabled}"
+    for enabled in ("이미지 복사", "바탕화면 배경으로 설정", "EXIF · 사진 정보", "편집"):
+        assert _find_action(m_clip, enabled).isEnabled(), f"expected enabled: {enabled}"
+    w.session.dirty = False
+    w.close()
+
+
+def test_copy_to_and_move_to_with_recent_folders(img_folder, tmp_path, monkeypatch):
+    from picswift import fileops
+
+    w = _open_win(img_folder, monkeypatch)
+    fileops.clear_dest_dirs(w.settings)
+    dest1 = tmp_path / "분류1"
+    dest2 = tmp_path / "분류2"
+    dest1.mkdir()
+    dest2.mkdir()
+
+    src0 = w.files[0]
+    w.set_rating(5)
+    w.set_label("blue")
+
+    # 다른 폴더로 복사
+    assert w.copy_file_to(str(dest1)) is True
+    copied = dest1 / os.path.basename(src0)
+    assert copied.is_file() and os.path.isfile(src0)
+    assert w.marks.get(str(copied)) == ratings.Mark(5, "blue")
+    assert len(w.files) == 3
+
+    # 최근 폴더가 우클릭 하위 메뉴에 표시되는지 확인
+    m = w.build_canvas_menu(w.canvas)
+    copy_sub = _find_action(m, "다른 폴더로 복사").menu()
+    sub_texts = _menu_texts(copy_sub)
+    assert any("분류1" in t for t in sub_texts)
+
+    # dirty 상태에서 이동 취소 시 파일 유지
+    w.a_rot_r.trigger()
+    assert w.session.dirty
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Cancel))
+    assert w.move_file_to(str(dest2)) is False
+    assert os.path.isfile(src0) and not (dest2 / os.path.basename(src0)).exists()
+
+    # dirty 해제 후 이동 성공 → 원본 제거, 마크 이관, 다음 사진 로드
+    w.session.dirty = False
+    assert w.move_file_to(str(dest2)) is True
+    moved = dest2 / os.path.basename(src0)
+    assert moved.is_file() and not os.path.exists(src0)
+    assert w.marks.get(str(moved)) == ratings.Mark(5, "blue")
+    assert w.marks.get(src0).empty()
+    assert len(w.files) == 2 and w.filmstrip.count() == 2
+    assert _wait_for(lambda: w.session is not None and w.session.path == w.files[0])
+
+    # 폴더에 마지막 1장만 남은 경우 이동하면 빈 화면 전환
+    solo_dir = tmp_path / "혼자폴더"
+    solo_dir.mkdir()
+    Image.new("RGB", (30, 30), "red").save(solo_dir / "only.png")
+    w.open_path(str(solo_dir))
+    assert _wait_for(lambda: w.session is not None and len(w.files) == 1)
+    assert w.move_file_to(str(dest2)) is True
+    assert w.files == [] and w.session is None
+    w.close()
+
+
+def test_rename_current_preserves_dirty_marks_and_sort(img_folder, monkeypatch):
+    w = _open_win(img_folder, monkeypatch)
+    assert os.path.basename(w.files[0]) == "img1.png"
+    old_path = w.files[0]
+    w.set_rating(3)
+    w.set_label("red")
+    w.a_rot_r.trigger()
+    assert w.session.dirty and w.session.can_undo()
+
+    # 충돌 이름 거부
+    warns = []
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warns.append(a) or QMessageBox.Ok))
+    assert w.rename_current("img2.png") is False
+    assert warns and os.path.isfile(old_path)
+
+    # 유효한 이름 변경 (확장자 생략 → .png 유지, 자연 정렬로 마지막으로 이동, dirty/undo/mark 유지)
+    assert w.rename_current("img99") is True
+    new_path = str(img_folder / "img99.png")
+    assert not os.path.exists(old_path) and os.path.isfile(new_path)
+    assert w.session.path == new_path
+    assert w.session.dirty and w.session.can_undo()
+    assert w.marks.get(new_path) == ratings.Mark(3, "red")
+    assert w.marks.get(old_path).empty()
+    assert [os.path.basename(p) for p in w.files] == ["img2.png", "img10.jpg", "img99.png"]
+    assert w.index == 2 and "img99.png" in w.windowTitle()
+    w.session.dirty = False
+    w.close()
+
+
+def test_set_wallpaper_action_flushes_texts_and_calls_api(img_folder, monkeypatch):
+    from picswift import wallpaper
+
+    w = _open_win(img_folder, monkeypatch)
+    w.toggle_tool("text")
+    w.canvas.text_items.append({
+        "pos": QPointF(5, 5), "text": "배경", "color": QColor("#ffffff"), "size": 20, "box": True,
+    })
+    calls = []
+    monkeypatch.setattr(wallpaper, "apply_wallpaper",
+                        lambda img, style="fill", **kw: (calls.append((img.size().toTuple(), style)) or True, "ok.png"))
+    assert w.set_wallpaper("fit") is True
+    assert not w.canvas.text_items
+    assert len(calls) == 1 and calls[0][1] == "fit"
+
+    # 실패 시 경고
+    warns = []
+    monkeypatch.setattr(wallpaper, "apply_wallpaper", lambda *a, **kw: (False, "권한 오류"))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warns.append(a) or QMessageBox.Ok))
+    assert w.set_wallpaper("center") is False
+    assert warns
+    w.session.dirty = False
+    w.close()
+
+
+def test_show_exif_info_normal_and_fullscreen(img_folder, monkeypatch):
+    from picswift import infopanel
+
+    w = _open_win(img_folder, monkeypatch)
+    w.show()
+    # 일반 화면: 오른쪽 정보 패널 열기
+    if w.a_info.isChecked():
+        w.a_info.trigger()
+    assert not w.info_panel.isVisible()
+    w.show_exif_info()
+    assert w.a_info.isChecked() and w.info_panel.isVisible()
+
+    # 전체 화면: ExifDialog 팝업 호출
+    opened = []
+    monkeypatch.setattr(w, "isFullScreen", lambda: True)
+    monkeypatch.setattr(infopanel.ExifDialog, "exec", lambda self: opened.append(self.label.text()) or 0)
+    w.show_exif_info()
+    assert len(opened) == 1 and "img1.png" in opened[0]
+    w.close()
+
+
+
