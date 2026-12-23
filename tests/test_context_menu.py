@@ -177,3 +177,36 @@ def test_wallpaper_handles_non_windows_and_api_failure(tmp_path):
     )
     assert ok is False and err
 
+
+# ---------------------------------------------------------------- Task 3: ExifDialog
+def test_exif_dialog_renders_sections_gps_and_clipboard():
+    from picswift.infopanel import ExifDialog, render_info_html
+    from picswift.metadata import Info
+    from picswift import tone
+
+    info = Info(
+        sections=[
+            ("파일", [("이름", "shot.jpg"), ("해상도", "4000 × 3000")]),
+            ("촬영 정보", [("카메라", "Sony A7"), ("ISO", "400")]),
+        ],
+        gps=(37.5665, 126.9780),
+        has_exif=True,
+    )
+    html_text = render_info_html(info, note="편집 중")
+    assert "Sony A7" in html_text and "400" in html_text
+    assert "openstreetmap.org/?mlat=37.566500&mlon=126.978000" in html_text
+    assert "편집 중" in html_text
+
+    hist = tone.histogram(make_img(20, 20))
+    clip = tone.clipping(hist)
+    dlg = ExifDialog(info, hist, clip, note="편집 중")
+    assert "Sony A7" in dlg.label.text()
+    assert "openstreetmap.org" in dlg.label.text()
+    dlg.close()
+
+    # 클립보드 이미지 등 info=None 케이스
+    dlg2 = ExifDialog(None, hist, clip, empty_text="클립보드 이미지  60 × 40")
+    assert "클립보드 이미지  60 × 40" in dlg2.label.text()
+    dlg2.close()
+
+
