@@ -125,3 +125,55 @@ def test_copy_and_move_file_with_marks_and_unique_name(tmp_path):
     assert store.get(str(src)).empty()
     assert store.get(out3) == ratings.Mark(4, "green")
     store.close()
+
+
+# ---------------------------------------------------------------- Task 2: wallpaper
+def test_wallpaper_saves_png_and_applies_styles(tmp_path):
+    from picswift import wallpaper
+
+    img = make_img(80, 50, (30, 120, 200, 255))
+    reg_calls = []
+    spi_calls = []
+
+    expected = {"fill": ("10", "0"), "fit": ("6", "0"), "center": ("0", "0")}
+    for style, pair in expected.items():
+        reg_calls.clear()
+        spi_calls.clear()
+        ok, path = wallpaper.apply_wallpaper(
+            img,
+            style=style,
+            data_dir=str(tmp_path),
+            _set_reg=lambda s, t: reg_calls.append((s, t)),
+            _set_spi=lambda p: spi_calls.append(p) or True,
+            _platform="win32",
+        )
+        assert ok is True
+        assert os.path.isfile(path) and path.endswith("wallpaper.png")
+        assert not os.path.exists(path + ".tmp")
+        assert reg_calls == [pair]
+        assert spi_calls == [os.path.abspath(path)]
+        # 저장된 PNG가 실제 유효한 이미지인지 확인
+        loaded = QImage(path)
+        assert not loaded.isNull() and loaded.size().toTuple() == (80, 50)
+
+
+def test_wallpaper_handles_non_windows_and_api_failure(tmp_path):
+    from picswift import wallpaper
+
+    img = make_img(20, 20)
+    ok, err = wallpaper.apply_wallpaper(img, data_dir=str(tmp_path), _platform="linux")
+    assert ok is False and err
+
+    ok, err = wallpaper.apply_wallpaper(QImage(), data_dir=str(tmp_path), _platform="win32")
+    assert ok is False and err
+
+    ok, err = wallpaper.apply_wallpaper(
+        img,
+        style="fill",
+        data_dir=str(tmp_path),
+        _set_reg=lambda _s, _t: None,
+        _set_spi=lambda _p: False,
+        _platform="win32",
+    )
+    assert ok is False and err
+
