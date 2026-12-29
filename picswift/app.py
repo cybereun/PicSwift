@@ -61,6 +61,8 @@ def main(argv: list[str] | None = None) -> int:
     win.show()
     if target:
         win.open_path(target)
+    else:                       # 파일 없이 실행하면 사진첩부터
+        win.show_page("library")
     return app.exec()
 
 

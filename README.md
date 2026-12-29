@@ -1,4 +1,4 @@
-# PicSwift 1.3 — 빠른 이미지 뷰어 + 간편 편집기 (Windows)
+# PicSwift 1.4 — 사진첩 · 빠른 뷰어 · 간편 편집기 (Windows)
 
 <p align="center">
   <a href="https://github.com/cybereun/PicSwift/releases/latest"><img alt="최신 버전" src="https://img.shields.io/github/v/release/cybereun/PicSwift?label=release&color=4f8ef7"></a>
@@ -11,12 +11,12 @@
   <a href="https://github.com/cybereun"><img alt="Developer: cybereun" src="https://img.shields.io/badge/developer-cybereun-181717?logo=github"></a>
 </p>
 
-빠르게 열고, 키보드로 휙휙 넘기고, 회전·자르기·보정까지 바로 하는 가벼운 이미지 앱.
+사진을 날짜·장소·카메라로 바로 찾고, 지도와 통계로 돌아보고, 회전·자르기·보정·콜라주까지 바로 하는 가벼운 사진 앱.
 
 **소개 페이지 · 다운로드: <https://cybereun.github.io/PicSwift/>**
 
 ## 가장 쉬운 설치 (권장)
-**`PicSwift_Setup_1.3.1.exe`** ([Releases](../../releases)에서 다운로드) 더블클릭 → 다음 → 설치. 끝.
+**`PicSwift_Setup_<버전>.exe`** ([Releases](../../releases)에서 다운로드) 더블클릭 → 다음 → 설치. 끝.
 - Python 내장 — 별도 설치·터미널 필요 없음, 관리자 권한 불필요 (`%LOCALAPPDATA%\Programs\PicSwift` 에 설치)
 - 시작 메뉴 / 바탕화면 바로가기, 탐색기 우클릭 **연결 프로그램** 등록(선택)
 - 제거: **설정 → 앱 → 설치된 앱 → PicSwift → 제거** (설정까지 깨끗이 삭제)
@@ -34,7 +34,21 @@
 
 ![PicSwift](docs/screenshot.png)
 
-## v1.3 새 기능
+## v1.4 새 기능
+- **사진첩** (F2): 폴더를 한 번 추가하면 하위 폴더까지 **날짜·장소·카메라별로 자동 정리**. "제주 2025년 5월"처럼 입력해 바로 찾기(Ctrl+F),
+  날짜별 묶음, 여러 장 골라 별점·복사·이동·삭제·일괄 처리, 탐색기나 메신저로 끌어다 놓기. 원본은 옮기거나 바꾸지 않음
+- **지도** (F4): GPS 가 든 사진을 찍은 곳에 표시. 장소를 누르면 그곳 사진만 모아 보기. 장소 이름은 **인터넷 없이** 읍·면·동까지.
+  도로·건물이 필요하면 *상세 지도*(OpenStreetMap)를 켤 수 있음 — 켜기 전에는 아무것도 전송하지 않음
+- **위치 지정**: GPS 가 없는 사진도 이름으로 찾거나 지도를 눌러 장소를 넣기 (사진첩에만 기록, 원본 파일은 그대로)
+- **통계** (F6): 연도·월·요일·시간대별 사진 수, 많이 찍은 곳, 나라, 카메라. 막대를 누르면 그 사진들로 이동. 목록을 엑셀용 CSV 로 저장
+- **콜라주**: 2–12장을 한 장으로 (비율·배치·간격·배경·제목) → 편집 화면에서 이어서 꾸미고 저장
+- **자동 보정** (E): 밝기·대비·색을 한 번에
+
+| 사진첩 | 지도 | 통계 |
+|---|---|---|
+| ![사진첩](docs/screenshot_library.png) | ![지도](docs/screenshot_map.png) | ![통계](docs/screenshot_stats.png) |
+
+## v1.3 기능
 - **별점·색 라벨로 고르기**: Ctrl+1–5 별점, Ctrl+0 지우기, Alt+1–5 색 라벨(빨강·노랑·초록·파랑·보라), Alt+0 지우기.
   필름스트립에 배지 표시, 상태바의 **필터**로 "★3 이상"·"빨강 라벨"만 보기, **고르기 → 고른 사진 모으기**(Ctrl+Shift+P)로
   좋은 사진만 다른 폴더에 복사/이동. 원본 파일은 건드리지 않음 (기록은 앱 데이터 폴더에 저장)
@@ -85,6 +99,9 @@
 ## 단축키
 | 동작 | 키 | 동작 | 키 |
 |---|---|---|---|
+| 사진첩 / 보기·편집 | F2 / F3 | 지도 / 통계 | F4 / F6 |
+| 사진 찾기 | Ctrl+F | 자동 보정 | E |
+| 사진첩: 열기 / 모두 선택 | Enter / Ctrl+A | 사진첩으로 돌아가기 | Esc |
 | 다음 / 이전 | → Space / ← Backspace | 처음 / 마지막 | Home / End |
 | 화면 맞춤 / 실제 크기 | 0, F / 1 | 확대 / 축소 | + / − / Ctrl+휠 |
 | 전체 화면 | F11, Enter, 더블클릭 | 나가기 | Esc |
@@ -114,7 +131,9 @@ PicSwift/
 ├── installer/              설치파일 빌드 (build_installer.sh, PicSwift.nsi, launcher.c)
 ├── picswift/               소스 (app, window, canvas, loader, edits, dialogs, filmstrip, single,
 │                           batch, metadata, infopanel, recent, updater, utils,
-│                           ratings, collectdialog, tone, histogram, tonedialog, theme, i18n, i18n_en)
+│                           ratings, collectdialog, tone, histogram, tonedialog, theme, i18n, i18n_en,
+│                           library, librarypage, photogrid, thumbs, geo, mapview, mappage, statspage, collage)
+│   └── data/              오프라인 지도·지명 (tools/build_geodata.py 로 생성)
 ├── tests/                  헤드리스 자동 테스트
 ├── assets/                 아이콘
 └── docs/
@@ -145,6 +164,7 @@ PicSwift 소스 코드는 [MIT 라이선스](LICENSE)로 배포됩니다 — 자
 설치파일에 함께 들어가는 오픈소스 구성요소는 각자의 라이선스를 따릅니다(아래).
 
 ## 오픈소스 구성요소
+장소 이름은 [GeoNames](https://www.geonames.org/)(CC BY 4.0), 지도는 [Natural Earth](https://www.naturalearthdata.com/)(퍼블릭 도메인) 데이터를 가공해 씁니다.
 설치파일에는 Python, Qt/PySide6(LGPL-3.0), Pillow, pi-heif(libheif·libde265, LGPL-3.0) 등이 포함됩니다.
 자세한 목록과 라이선스는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 를 참고하세요.
 

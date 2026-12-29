@@ -98,8 +98,7 @@ def read_info(path: str, width: int = 0, height: int = 0) -> Info:
             shot.append((label, value))
 
     add(tr("촬영 날짜"), _date(ex.get(DT_ORIGINAL) or exif.get(DATETIME, "")))
-    make, model = _text(exif.get(MAKE, "")), _text(exif.get(MODEL, ""))
-    add(tr("카메라"), model if make and model.lower().startswith(make.lower().split()[0]) else f"{make} {model}".strip())
+    add(tr("카메라"), camera_name(exif))
     add(tr("렌즈"), _text(ex.get(LENS, "")))
     f, f35 = _num(ex.get(FOCAL)), _num(ex.get(FOCAL35))
     if f:
@@ -122,7 +121,7 @@ def read_info(path: str, width: int = 0, height: int = 0) -> Info:
     gps = exif.get_ifd(IFD_GPS)
     if gps and 2 in gps and 4 in gps:
         lat, lon = _dms(gps[2], gps.get(1, "N")), _dms(gps[4], gps.get(3, "E"))
-        if lat is not None and lon is not None:
+        if valid_gps(lat, lon):
             info.gps = (lat, lon)
             rows = [(tr("위도, 경도"), f"{lat:.5f}, {lon:.5f}")]
             alt = _num(gps.get(6))
@@ -131,6 +130,58 @@ def read_info(path: str, width: int = 0, height: int = 0) -> Info:
             info.sections.append((tr("위치 (GPS)"), rows))
             info.has_exif = True
     return info
+
+
+# ---------------------------------------------------------------- 사진첩 색인용 (v1.4)
+@dataclass
+class Shot:
+    """정렬·검색·통계에 쓰는 원값. 못 읽은 항목은 빈 값."""
+    taken: str = ""                 # "2025-05-01 10:20:30"
+    camera: str = ""
+    lens: str = ""
+    width: int = 0
+    height: int = 0
+    gps: tuple[float, float] | None = None
+
+
+def camera_name(exif) -> str:
+    make, model = _text(exif.get(MAKE, "")), _text(exif.get(MODEL, ""))
+    return model if make and model.lower().startswith(make.lower().split()[0]) else f"{make} {model}".strip()
+
+
+def valid_gps(lat, lon) -> bool:
+    """빈 GPS 칸을 0,0 이나 0/0(nan)으로 채우는 기기가 많다."""
+    return lat is not None and lon is not None and -90 <= lat <= 90 and -180 <= lon <= 180 and (lat, lon) != (0, 0)
+
+
+def read_shot(path: str) -> Shot:
+    """파일 머리만 읽는다 (사진을 풀지 않음)."""
+    shot = Shot()
+    try:
+        from .loader import open_with_pillow
+        with open_with_pillow(path) as im:
+            shot.width, shot.height = im.size
+            exif = im.getexif()
+        if not exif:
+            return shot
+        if exif.get(ORIENTATION, 1) in (5, 6, 7, 8):
+            shot.width, shot.height = shot.height, shot.width
+        ex = exif.get_ifd(IFD_EXIF)
+        taken = _date(ex.get(DT_ORIGINAL) or exif.get(DATETIME, ""))[:19]
+        try:
+            time.strptime(taken, "%Y-%m-%d %H:%M:%S")
+            shot.taken = taken
+        except ValueError:          # "0000:00:00 …" 처럼 시계를 맞추지 않은 기기
+            pass
+        shot.camera, shot.lens = camera_name(exif), _text(ex.get(LENS, ""))
+        gps = exif.get_ifd(IFD_GPS)
+        if gps and 2 in gps and 4 in gps:
+            lat, lon = _dms(gps[2], gps.get(1, "N")), _dms(gps[4], gps.get(3, "E"))
+            if valid_gps(lat, lon):
+                shot.gps = (lat, lon)
+    except Exception:  # noqa: BLE001 - 손상 파일도 이름·날짜로는 찾을 수 있게
+        pass
+    return shot
 
 
 # ---------------------------------------------------------------- 저장 시 정리

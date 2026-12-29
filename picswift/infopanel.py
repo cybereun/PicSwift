@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import html
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDockWidget, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from . import theme
@@ -12,9 +13,16 @@ from .i18n import tr
 from .metadata import Info
 
 PANEL_WIDTH = 290
+APP_MAP = "picswift:map"
+
+
+def breakable(text: str) -> str:
+    """긴 경로가 패널 밖으로 넘치지 않게 폴더 구분 기호 뒤에서 줄을 바꿀 수 있게 한다."""
+    return html.escape(text).replace("\\", "\\&#8203;").replace("/", "/&#8203;")
 
 
 class InfoPanel(QDockWidget):
+    mapRequested = Signal()     # "앱 지도에서 보기" (v1.4)
     closed = Signal()   # 사용자가 X 로 닫음 (전체화면 전환으로 숨긴 것과 구분)
 
     def closeEvent(self, e) -> None:
@@ -32,7 +40,7 @@ class InfoPanel(QDockWidget):
         self.label.setTextFormat(Qt.RichText)
         self.label.setAlignment(Qt.AlignTop | Qt.AlignLeft)
         self.label.setWordWrap(True)
-        self.label.setOpenExternalLinks(True)      # "지도에서 보기" (사용자가 누를 때만 외부로 나감)
+        self.label.linkActivated.connect(self._on_link)      # 바깥 링크는 사용자가 누를 때만 열린다
         self.label.setTextInteractionFlags(Qt.TextBrowserInteraction)
         body = QWidget()
         lay = QVBoxLayout(body)
@@ -49,6 +57,12 @@ class InfoPanel(QDockWidget):
         self.setMinimumWidth(PANEL_WIDTH)
         self._last: tuple = ()
         self.show_empty()
+
+    def _on_link(self, url: str) -> None:
+        if url == APP_MAP:
+            self.mapRequested.emit()
+        else:
+            QDesktopServices.openUrl(QUrl(url))
 
     def show_empty(self, text: str = "") -> None:
         self._last = ("empty", text)
@@ -68,8 +82,8 @@ class InfoPanel(QDockWidget):
             f"<span style='color:{warn(dark)}'>{tr('검정 잘림')} {dark * 100:.1f}%</span>&nbsp;&nbsp;&nbsp;"
             f"<span style='color:{warn(bright)}'>{tr('흰색 잘림')} {bright * 100:.1f}%</span>" if hist else "")
 
-    def show_info(self, info: Info, note: str = "") -> None:
-        self._last = ("info", info, note)
+    def show_info(self, info: Info, note: str = "", on_map: bool = False) -> None:
+        self._last = ("info", info, note, on_map)
         c = theme.colors()
         parts = []
         for title, rows in info.sections:
@@ -77,8 +91,10 @@ class InfoPanel(QDockWidget):
                          "<table cellspacing='0' cellpadding='2' width='100%'>")
             for k, v in rows:
                 parts.append(f"<tr><td style='color:{c['key']};white-space:nowrap;padding-right:10px' valign='top'>"
-                             f"{html.escape(k)}</td><td>{html.escape(v)}</td></tr>")
+                             f"{html.escape(k)}</td><td>{breakable(v)}</td></tr>")
             parts.append("</table>")
+        if on_map:
+            parts.append(f"<p><a style='color:{c['accent']}' href='{APP_MAP}'>{html.escape(tr('📍 내 지도에서 보기'))}</a></p>")
         if info.gps:
             lat, lon = info.gps
             url = f"https://www.openstreetmap.org/?mlat={lat:.6f}&mlon={lon:.6f}#map=16/{lat:.6f}/{lon:.6f}"
@@ -93,7 +109,7 @@ class InfoPanel(QDockWidget):
     def apply_theme(self) -> None:
         """테마가 바뀌면 마지막 내용을 새 색으로 다시 그린다."""
         if self._last and self._last[0] == "info":
-            self.show_info(self._last[1], self._last[2])
+            self.show_info(*self._last[1:])
         elif self._last:
             self.show_empty(self._last[1])
         self.histogram.update()

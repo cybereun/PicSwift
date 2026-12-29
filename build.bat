@@ -17,6 +17,7 @@ if errorlevel 1 goto fail
   --name PicSwift ^
   --icon "%~dp0assets\icon.ico" ^
   --add-data "%~dp0assets;assets" ^
+  --add-data "%~dp0picswift\data;picswift\data" ^
   --workpath "%WORK%" --specpath "%WORK%" --distpath "%~dp0dist" ^
   "%~dp0PicSwift.pyw"
 if errorlevel 1 goto fail

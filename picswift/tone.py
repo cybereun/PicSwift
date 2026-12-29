@@ -4,6 +4,8 @@ LUT(look-up table) = 길이 256 의 0..255 정수 리스트. Pillow Image.point 
 """
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 
@@ -138,3 +140,23 @@ def apply_luts(img: QImage, rgb: list[int] | None = None, r: list[int] | None = 
     if alpha is not None:
         out.putalpha(alpha)
     return pil_to_qimage(out)
+
+
+def auto_enhance(img: QImage) -> QImage:
+    """한 번에 보정: 자동 대비 + 어둡거나 밝은 중간톤을 살짝 가운데로 + 채도 조금 (v1.4)."""
+    from .edits import adjust
+    hist = histogram(img)
+    black, white = auto_levels(hist)
+    black, white = min(black, 60), max(white, 195)      # 안개·야경처럼 의도된 톤을 과하게 펴지 않게
+    lum = hist.get("l") or []
+    total, acc, median = sum(lum), 0, 128
+    for i, c in enumerate(lum):
+        acc += c
+        if acc * 2 >= total:
+            median = i
+            break
+    x = min(0.98, max(0.02, (median - black) / (white - black)))
+    gamma = min(1.35, max(0.85, 1 + (math.log(x) / math.log(0.45) - 1) * 0.5))
+    if total and black == 0 and white == 255 and abs(gamma - 1) < 0.03:
+        return adjust(img, saturation=1.08)
+    return adjust(apply_luts(img, rgb=levels_lut(black, white, gamma)), saturation=1.08)

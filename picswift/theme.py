@@ -13,6 +13,7 @@ DARK = {
     "placeholder": "#34353a", "hover_border": "#5a5c62",
     "accent": "#8ab4f8", "muted": "#8a8a90", "key": "#9a9aa0", "warn": "#f2b84b",
     "star": "#f5c518", "star_off": "#5a5c62",
+    "map_sea": "#1d2733", "map_land": "#39424b", "map_line": "#566270", "map_label": "#c3cad2",
 }
 LIGHT = {
     "window": "#f3f3f5", "base": "#ffffff", "alt": "#e6e7ea", "text": "#1f1f22",
@@ -22,6 +23,7 @@ LIGHT = {
     "placeholder": "#cfd0d4", "hover_border": "#a0a2a8",
     "accent": "#1a5fc8", "muted": "#6b6b70", "key": "#6b6b70", "warn": "#b06000",
     "star": "#e0a800", "star_off": "#b4b6bb",
+    "map_sea": "#cfe0ee", "map_land": "#f7f5ef", "map_line": "#b9b6ab", "map_label": "#4a4d52",
 }
 _current = "dark"
 
@@ -63,7 +65,7 @@ def apply(app, name: str) -> str:
                       (QPalette.WindowText, "text"), (QPalette.Text, "text"),
                       (QPalette.ButtonText, "text"), (QPalette.ToolTipBase, "alt"),
                       (QPalette.ToolTipText, "text"), (QPalette.Highlight, "highlight"),
-                      (QPalette.Link, "accent")):
+                      (QPalette.Link, "accent"), (QPalette.PlaceholderText, "muted")):
         pal.setColor(role, QColor(c[key]))
     pal.setColor(QPalette.HighlightedText, QColor("#ffffff"))
     for role in (QPalette.Text, QPalette.ButtonText, QPalette.WindowText):
