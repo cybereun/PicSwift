@@ -20,6 +20,12 @@ from picswift import ratings  # noqa: E402
 app = QApplication.instance() or QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def own_settings(tmp_path_factory, monkeypatch):
+    """창 배치·정보 패널 같은 설정이 다른 테스트로 새지 않게 한다."""
+    monkeypatch.setenv("PICSWIFT_SETTINGS", str(tmp_path_factory.mktemp("settings") / "settings.ini"))
+
+
 def make_img(w=60, h=40, color=(80, 140, 220, 255)) -> QImage:
     img = QImage(w, h, QImage.Format_ARGB32)
     img.fill(QColor(*color))
@@ -44,7 +50,7 @@ def test_dest_dirs_lru_and_limit(tmp_path):
     assert os.path.normpath(str(dirs[0])) not in loaded
 
     # 기존 항목을 대소문자 다르게 다시 추가하면 맨 앞으로 올라오고 중복 없음
-    again = str(dirs[3]).upper()
+    again = str(dirs[3]).upper() if os.name == "nt" else str(dirs[3])      # 다른 OS 는 대소문자를 구분한다
     fileops.add_dest_dir(settings, again)
     loaded2 = fileops.load_dest_dirs(settings)
     assert len(loaded2) == 5
@@ -558,6 +564,42 @@ def test_rename_updates_pinned_compare_path(img_folder, monkeypatch):
 
 
 
+# ---------------------------------------------------------------- 잠깐 잠긴 파일
+@pytest.mark.skipif(os.name != "nt", reason="열려 있는 파일을 막는 것은 Windows 뿐")
+def test_save_rename_move_wait_for_briefly_locked_file(img_folder, tmp_path, monkeypatch):
+    """백신·썸네일 읽기처럼 다른 곳에서 잠깐 열고 있는 파일도 저장·이름 변경·이동이 된다."""
+    import threading
+    import time
+    from picswift import fileops
+
+    warns = []
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(lambda *a, **k: QMessageBox.Yes))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: warns.append(a[2])))
+
+    def hold(path, seconds=0.3):
+        f = open(path, "rb")
+        threading.Thread(target=lambda: (time.sleep(seconds), f.close())).start()
+
+    w = _open_win(img_folder, monkeypatch)
+    w.a_rot_r.trigger()
+    hold(w.session.path)
+    assert w.save(), warns
+    hold(w.session.path)
+    assert w.rename_current("locked"), warns
+    sub = tmp_path / "옮길 곳"
+    sub.mkdir()
+    hold(w.session.path)
+    assert w.move_file_to(str(sub)), warns
+    assert os.listdir(sub) == ["locked.png"] and not (img_folder / "locked.png").exists()
+    w.close()
+
+    # 계속 잠겨 있으면 실패를 알리고, 대상 폴더에 사본을 남기지 않는다
+    src = img_folder / "img2.png"
+    with open(src, "rb"):
+        out, err = fileops.copy_or_move_file(str(src), str(sub), move=True)
+    assert out is None and err and src.is_file() and os.listdir(sub) == ["locked.png"]
+
+
 # ---------------------------------------------------------------- v1.4 사진첩과 함께
 def _library_win(folder, tmp_path, monkeypatch):
     from picswift.window import MainWindow
@@ -619,3 +661,24 @@ def test_file_actions_follow_page_and_shortcuts_are_unique(img_folder, tmp_path,
     keys = [k.toString() for a in w.actions() for k in a.shortcuts()]
     assert len(keys) == len(set(keys)), sorted(k for k in keys if keys.count(k) > 1)
     w.close()
+
+
+def test_move_to_other_drive_copies_then_removes(tmp_path, monkeypatch):
+    import errno
+    from picswift import fileops
+
+    def other_drive(*_a):
+        raise OSError(errno.EXDEV, "different drive")
+
+    monkeypatch.setattr(fileops.os, "rename", other_drive)
+    src, dst = tmp_path / "a.png", tmp_path / "usb"
+    dst.mkdir()
+    src.write_bytes(b"data")
+    out, err = fileops.copy_or_move_file(str(src), str(dst), move=True)
+    assert err == "" and open(out, "rb").read() == b"data" and not src.exists()
+
+    # 원본을 지울 수 없으면 실패로 알리고 사본도 남기지 않는다
+    src.write_bytes(b"data2")
+    monkeypatch.setattr(fileops.os, "remove", lambda p, _r=os.remove: other_drive() if p == str(src) else _r(p))
+    out, err = fileops.copy_or_move_file(str(src), str(dst), move=True)
+    assert out is None and err and src.exists() and os.listdir(dst) == ["a.png"]

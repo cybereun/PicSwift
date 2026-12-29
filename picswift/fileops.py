@@ -5,7 +5,7 @@ import os
 import shutil
 
 from .i18n import tr
-from .utils import is_image, unique_path
+from .utils import is_image, unique_path, when_free
 
 MAX_DEST_DIRS = 5
 DEST_DIRS_KEY = "recent_dest_dirs"
@@ -68,6 +68,21 @@ def validate_rename(src: str, new_name: str) -> tuple[str | None, str]:
     return dst, ""
 
 
+def _move(src: str, out: str) -> None:
+    try:
+        when_free(os.rename, src, out)
+    except PermissionError:
+        raise
+    except OSError:                          # 다른 드라이브: 복사한 뒤 원본을 지운다
+        try:
+            shutil.copy2(src, out)
+            when_free(lambda a, _b: os.remove(a), src, out)
+        except OSError:                      # 원본이 남았으면 사본을 남기지 않는다
+            if os.path.exists(src) and os.path.exists(out):
+                os.remove(out)
+            raise
+
+
 def copy_or_move_file(src: str, dest_dir: str, move: bool = False, store=None) -> tuple[str | None, str]:
     """단일 파일을 dest_dir 로 복사하거나 이동. 덮어쓰지 않고 번호를 붙인다."""
     if not src or not os.path.isfile(src):
@@ -80,7 +95,7 @@ def copy_or_move_file(src: str, dest_dir: str, move: bool = False, store=None) -
     out = unique_path(os.path.join(dest_dir, os.path.basename(src)))
     try:
         if move:
-            shutil.move(src, out)
+            _move(src, out)
             if store is not None:
                 store.move(src, out)
         else:

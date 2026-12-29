@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 READ_EXTS = {
     ".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".dib", ".gif", ".webp",
@@ -46,6 +47,19 @@ def list_images(folder: str) -> list[str]:
         return []
     names.sort(key=natural_key)
     return [os.path.join(folder, n) for n in names]
+
+
+def when_free(op, src: str, dst: str, seconds: float = 1.0) -> None:
+    """op(src, dst). 백신·썸네일 읽기 등으로 파일이 잠깐 잠겨 있으면 조금 기다렸다 다시 한다 (Windows)."""
+    end = time.monotonic() + (seconds if sys.platform == "win32" else 0)
+    while True:
+        try:
+            op(src, dst)
+            return
+        except PermissionError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(0.05)
 
 
 def unique_path(path: str) -> str:

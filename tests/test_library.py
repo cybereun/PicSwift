@@ -58,6 +58,12 @@ def photo(path, taken="", gps=None, camera="", size=(60, 40)):
     return os.path.normpath(str(path))
 
 
+@pytest.fixture(autouse=True)
+def own_settings(tmp_path_factory, monkeypatch):
+    """창 배치·정보 패널 같은 설정이 다른 테스트로 새지 않게 한다."""
+    monkeypatch.setenv("PICSWIFT_SETTINGS", str(tmp_path_factory.mktemp("settings") / "settings.ini"))
+
+
 @pytest.fixture
 def root(tmp_path, monkeypatch):
     monkeypatch.setenv("PICSWIFT_DATA_DIR", str(tmp_path / "data"))

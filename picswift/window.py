@@ -21,7 +21,7 @@ from . import metadata
 from .loader import ImageLoader
 from .ratings import EMPTY, LABEL_COLOR, LABELS, Mark
 from .utils import (READ_EXTS, WRITE_FORMATS, format_for_path, human_size, is_image,
-                    list_images, natural_key, open_settings, reveal_in_explorer)
+                    list_images, natural_key, open_settings, reveal_in_explorer, when_free)
 
 APP = "PicSwift"
 SLIDESHOW_MS = 3000
@@ -833,7 +833,7 @@ class MainWindow(QMainWindow):
         ok, err = self._write_file(img, tmp, fmt, quality)
         if ok:
             try:
-                os.replace(tmp, path)  # 원자적 교체: 저장 중 오류로 원본이 깨지지 않음
+                when_free(os.replace, tmp, path)  # 원자적 교체: 저장 중 오류로 원본이 깨지지 않음
             except OSError as e:
                 ok, err = False, str(e)
         if not ok:
@@ -1114,7 +1114,7 @@ class MainWindow(QMainWindow):
         was_anim = self.canvas.is_animated()
         self.canvas.stop_movie()
         try:
-            os.rename(src, dst)
+            when_free(os.rename, src, dst)
         except OSError as e:
             if was_anim:
                 self.canvas.set_movie(src)
