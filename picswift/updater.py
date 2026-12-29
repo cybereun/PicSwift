@@ -1,7 +1,7 @@
 """새 버전 확인 + 자동 업데이트.
 
 - 확인: GitHub 최신 Release 를 조회해 현재 버전과 비교 (urllib, 5초 제한, 백그라운드).
-- 자동 업데이트(설치판만): 설치파일을 임시 폴더로 내려받고 → 릴리스의 SHA256SUMS.txt 로 검증 →
+- 자동 업데이트(설치판만, 사용자가 허용한 뒤에만): 설치파일을 임시 폴더로 내려받고 → 릴리스의 SHA256SUMS.txt 로 검증 →
   조용히 설치(/S)하고 다시 실행(/RESTART). 설치파일이 앱 종료를 기다린 뒤 덮어쓴다.
 - 보내는 정보는 User-Agent(PicSwift/<버전>) 뿐.
 """
@@ -133,9 +133,9 @@ def download_update(info: dict, progress=None, cancelled=lambda: False) -> str:
             os.remove(part)
 
 
-def launch_installer(path: str, restart: bool = True) -> None:
-    """조용히 설치(/S). restart 면 설치 후 PicSwift 를 다시 실행. 앱은 이 직후 종료해야 한다."""
-    args = [path, "/S"] + (["/RESTART"] if restart else [])
+def launch_installer(path: str) -> None:
+    """조용히 설치(/S)하고 끝나면 PicSwift 를 다시 실행(/RESTART). 앱은 이 직후 종료해야 한다."""
+    args = [path, "/S", "/RESTART"]
     flags = 0
     if sys.platform == "win32":
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP

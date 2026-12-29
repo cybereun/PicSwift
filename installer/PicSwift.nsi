@@ -44,19 +44,24 @@ VIAddVersionKey "LegalCopyright" "(c) 2026 cybereun - MIT License"
 !insertmacro MUI_LANGUAGE "Korean"
 
 ; 이미 실행 중이면 안내 (파일 덮어쓰기 실패 방지).
-; 조용한 설치(/S, 앱의 자동 업데이트)에서는 앱이 스스로 종료하므로 최대 30초 기다린다.
+; 실행 중인 exe 는 쓰기로 열 수 없다 → 이 폴더에 설치된 PicSwift 가 완전히 끝났는지 정확히 알 수 있다
+; (창 제목으로 찾으면 창만 닫히고 아직 정리 중인 프로세스를 놓치고, 다른 폴더의 PicSwift 에 막힌다).
+; 조용한 설치(/S, 앱의 자동 업데이트)에서는 앱이 스스로 종료하므로 최대 60초 기다린다.
 !macro CheckRunning
   StrCpy $1 0
   ${Do}
-    nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq pythonw.exe" /V /FO CSV | findstr /I "PicSwift"'
-    Pop $0
-    Pop $2
-    ${If} $0 != 0
+    ${IfNot} ${FileExists} "$INSTDIR\python\pythonw.exe"
+      ${Break}
+    ${EndIf}
+    ClearErrors
+    FileOpen $0 "$INSTDIR\python\pythonw.exe" a
+    ${IfNot} ${Errors}
+      FileClose $0
       ${Break}
     ${EndIf}
     ${If} ${Silent}
       IntOp $1 $1 + 1
-      ${If} $1 > 60
+      ${If} $1 > 120
         Abort
       ${EndIf}
       Sleep 500
@@ -67,14 +72,35 @@ VIAddVersionKey "LegalCopyright" "(c) 2026 cybereun - MIT License"
   ${Loop}
 !macroend
 
-; 자동 업데이트: /S /RESTART 로 실행되면 설치를 마친 뒤 PicSwift 를 다시 실행
-Function .onInstSuccess
+; 자동 업데이트(/S /RESTART): 설치하는 동안 안내 창을 띄우고, 끝나면 PicSwift 를 다시 실행한다.
+; 설치하지 못했을 때도 다시 실행해 앱이 사라진 채로 남지 않게 한다.
+Var Restart
+Function .onInit
+  StrCpy $Restart ""
   ${GetParameters} $R0
   ClearErrors
   ${GetOptions} $R0 "/RESTART" $R1
   ${IfNot} ${Errors}
-    Exec '"$INSTDIR\${APP}.exe"'
+    StrCpy $Restart "1"
+    Banner::show "PicSwift ${VERSION} 설치 중... 끝나면 자동으로 다시 실행됩니다."
   ${EndIf}
+FunctionEnd
+
+Function RestartApp
+  ${If} $Restart == "1"
+    Banner::destroy
+    ${If} ${FileExists} "$INSTDIR\${APP}.exe"
+      Exec '"$INSTDIR\${APP}.exe"'
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  Call RestartApp
+FunctionEnd
+
+Function .onInstFailed
+  Call RestartApp
 FunctionEnd
 
 Section "PicSwift (필수)" SecMain

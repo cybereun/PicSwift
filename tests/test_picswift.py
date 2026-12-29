@@ -15,7 +15,7 @@ import pytest  # noqa: E402
 from PIL import Image  # noqa: E402
 from PySide6.QtCore import QRect, Qt  # noqa: E402
 from PySide6.QtGui import QAction, QColor, QImage  # noqa: E402
-from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox, QPushButton  # noqa: E402
 
 from picswift import edits, utils  # noqa: E402
 from picswift.edits import EditSession  # noqa: E402
@@ -691,28 +691,83 @@ def test_updater(monkeypatch, tmp_path):
 
     # 창 처리: 새 버전 → 대화상자, 최신/실패 → 수동일 때만 안내
     from picswift.window import MainWindow
-    shown = []
-    monkeypatch.setattr(QMessageBox, "exec", lambda self: shown.append(self.text()) or 0)
+    shown, pick = [], [""]
+
+    def fake_exec(self):
+        shown.append(self.text() + "|" + "/".join(b.text() for b in self.buttons()))
+        self.clickedButton = lambda: next((b for b in self.buttons() if b.text() == pick[0]), None)
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", fake_exec)
     monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: shown.append(a[2])))
+    monkeypatch.setattr(QMessageBox, "warning", staticmethod(lambda *a, **k: shown.append(a[2])))
     w = MainWindow()
     w._on_update_result({"version": "9.9.9", "url": "u", "notes": ""}, "", False)
     w._on_update_result({"version": "0.0.1", "url": "u", "notes": ""}, "", False)  # 자동+최신 → 조용히
     w._on_update_result({}, "404", False)                                        # 자동+실패 → 조용히
     w._on_update_result({}, "404", True)                                         # 수동+실패 → 안내
     assert len(shown) == 2 and "9.9.9" in shown[0] and "확인할 수 없습니다" in shown[1]
+    assert "설치하고 다시 실행" not in shown[0] and "다운로드 페이지 열기" in shown[0]   # 설치판이 아니면 자동 설치 없음
 
-    # 설치판이면 자동 모드에서 묻지 않고 받아 두었다가 준비되면 설치를 제안
-    offered = []
-    monkeypatch.setattr(w, "_can_self_update", lambda i: True)
-    monkeypatch.setattr(w, "_offer_install", lambda: offered.append(w._update_ready))
-    w._on_update_result(info, "", False)
-    assert wait_for(lambda: bool(offered), 8000) and offered[0].endswith("PicSwift_Setup_9.9.9.exe")
-    assert len(shown) == 2                                                       # 대화상자 없이 진행
+    # 설치판: 먼저 묻고, [나중에]면 아무것도 내려받지 않고 다음에 켤 때 다시 묻는다
     launched = []
-    monkeypatch.setattr(updater, "launch_installer", lambda p, restart=True: launched.append((p, restart)))
-    w.close()                                                                    # 닫을 때 설치
-    assert launched == [(offered[0], False)]
+    monkeypatch.setattr(w, "_can_self_update", lambda i: True)
+    monkeypatch.setattr(updater, "launch_installer", launched.append)
+    downloaded = tmp_path / "PicSwift_Setup_9.9.9.exe"
+    pick[0] = "나중에"
+    for n in (3, 4):
+        w._on_update_result(info, "", False)
+        assert len(shown) == n and "설치하고 다시 실행" in shown[-1] and w._downloader is None
+    assert not downloaded.exists() and not launched
+    # 허용했지만 받은 파일이 변조됨 → 안내만 하고 설치하지 않음
+    pick[0] = "설치하고 다시 실행"
+    w._on_update_result(dict(info, installer_url=base + "/bad"), "", False)
+    assert wait_for(lambda: w._downloader is None, 8000) and "checksum" in shown[-1] and not launched
+    # 내려받기 취소 → 설치하지 않음
+    w._on_update_result(info, "", False)
+    w._update_progress.findChild(QPushButton).click()                            # [취소]
+    assert wait_for(lambda: w._downloader is None, 8000) and not launched
+    # [이 버전 건너뛰기] → 자동으로는 다시 묻지 않지만 직접 확인하면 묻는다
+    pick[0], n = "이 버전 건너뛰기", len(shown)
+    w._on_update_result(info, "", False)
+    w._on_update_result(info, "", False)
+    assert len(shown) == n + 1
+    # 허용 → 내려받고 바로 설치 프로그램 실행 후 앱 종료
+    w.show()
+    pick[0] = "설치하고 다시 실행"
+    w._on_update_result(info, "", True)
+    assert wait_for(lambda: bool(launched), 8000) and launched == [str(downloaded)]
+    assert not w.isVisible()
+    w.settings.remove("skipped_version")
+    # 설치 프로그램을 띄우지 못하면 앱을 닫지 않는다
+    def fail(_p):
+        raise OSError("blocked")
+    monkeypatch.setattr(updater, "launch_installer", fail)
+    w = MainWindow()
+    w.show()
+    w._install_update(str(downloaded))
+    assert w.isVisible() and "blocked" in shown[-1]
+    w.close()
     srv.shutdown()
+
+
+def test_update_check_on_every_start(monkeypatch):
+    """시간 간격 제한 없이 켤 때마다 확인하고, 메뉴에서 끄면 확인하지 않는다."""
+    from picswift import updater, window
+    calls = []
+    monkeypatch.delenv("PICSWIFT_NO_UPDATE_CHECK")
+    monkeypatch.setattr(window, "UPDATE_DELAY_MS", 0)
+    monkeypatch.setattr(updater.UpdateChecker, "check", lambda self, manual=False: calls.append(manual))
+    for n in (1, 2):
+        w = window.MainWindow()
+        assert wait_for(lambda: len(calls) == n, 2000)
+        w.close()
+    w.settings.setValue("auto_update", "false")
+    w = window.MainWindow()
+    wait_for(lambda: False, 200)
+    assert calls == [False, False]
+    w.settings.remove("auto_update")
+    w.close()
 
 
 def test_title_version_and_hidden_toolbar():
