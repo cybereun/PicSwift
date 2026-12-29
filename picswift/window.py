@@ -1172,7 +1172,8 @@ class MainWindow(QMainWindow):
     def _show_tools(self) -> None:
         """[편집]을 눌러 들어왔으면 편집 도구를 바로 보여 준다."""
         if self.page == "viewer" and not self.a_toolbar.isChecked():
-            self.a_toolbar.trigger()
+            self.a_toolbar.setChecked(True)      # 이번만 표시: 사용자의 보이기/숨기기 설정은 저장하지 않는다
+            self.toolbar.setVisible(not self.isFullScreen())
 
     def _library_action(self, key: str) -> None:
         if key.startswith("rate"):

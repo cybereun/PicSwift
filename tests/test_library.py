@@ -413,6 +413,7 @@ def test_collage_opens_as_unsaved_image(win, monkeypatch):
     monkeypatch.setattr(collage.CollageDialog, "exec", lambda self: self._make() or 1)
     win.collage_dialog()
     assert win.page == "viewer" and win.session.dirty and win.session.path == "" and win.toolbar.isVisible()
+    assert win.a_toolbar.isChecked() and not win.settings.value("toolbar", False, bool)   # 설정은 그대로
     assert max(win.session.image.width(), win.session.image.height()) == collage.LONG_SIDE
 
 
