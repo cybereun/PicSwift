@@ -324,7 +324,7 @@ class Library(QObject):
             if spot:
                 self._put_location(_norm(new), spot)
             self.refresh_file(new)
-        self.remove([old for old, _ in pairs])
+        self.remove([old for old, new in pairs if _norm(old) != _norm(new)])   # 대소문자만 바꾼 이름은 같은 기록
 
     # ------------------------------------------------------------ 위치 직접 지정
     def _put_location(self, k: str, spot: tuple[float, float] | None) -> None:

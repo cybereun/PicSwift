@@ -135,6 +135,8 @@ class MarkStore:
         self._put(path, EMPTY)
 
     def move(self, old: str, new: str) -> None:
+        if key(old) == key(new):
+            return
         m = self.get(old)
         if not m.empty():
             self._put(new, m)

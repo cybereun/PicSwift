@@ -38,6 +38,7 @@ class ImageCanvas(QWidget):
         super().__init__(parent)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMouseTracking(True)
+        self.setContextMenuPolicy(Qt.CustomContextMenu)
         self.setAttribute(Qt.WA_OpaquePaintEvent)
         self._img = QImage()
         self._pix = QPixmap()
@@ -118,9 +119,13 @@ class ImageCanvas(QWidget):
                 self.fit()
             self.update()
 
+    def stop_movie(self) -> None:
+        self._stop_movie()
+
     def _stop_movie(self) -> None:
         if self._movie:
             self._movie.stop()
+            self._movie.setFileName("")   # deleteLater() 전에 Windows 파일 핸들을 즉시 해제
             self._movie.deleteLater()
             self._movie = None
 
